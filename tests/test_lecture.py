@@ -49,7 +49,9 @@ def test_find_phrase_start_prefers_segment_after_keyframe():
 
 def test_fit_with_normalized_keeps_folded_copy():
     stored = fit_with_normalized("Hà Nội " * 2000)
-    assert len(stored) <= 8000
+    assert len(stored.encode("utf-8")) <= 8000  # Milvus counts bytes, not characters
+    heavy = fit_with_normalized("Đường ướt mưa " * 1500)
+    assert len(heavy.encode("utf-8")) <= 8000 and NORMALIZED_SEPARATOR in heavy
     raw, folded = stored.split(NORMALIZED_SEPARATOR)
     assert folded.startswith("ha noi")
     assert fit_with_normalized("   ") == ""

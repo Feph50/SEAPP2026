@@ -23,14 +23,27 @@ def strip_normalized(text: Optional[str]) -> str:
     return str(text or "").split(NORMALIZED_SEPARATOR)[0].strip()
 
 
-def fit_with_normalized(text: str, limit: int = 8000) -> str:
-    """Stores raw text + folded copy within `limit` chars without cutting the folded copy off."""
+def fit_with_normalized(text: str, limit_bytes: int = 8000) -> str:
+    """
+    Stores raw text + folded copy within `limit_bytes` UTF-8 bytes (Milvus VARCHAR max_length
+    counts bytes; Vietnamese letters take 2-3 bytes) without cutting the folded copy off.
+    """
     text = (text or "").strip()
     if not text:
         return ""
-    budget = max(1, (limit - len(NORMALIZED_SEPARATOR)) // 2)
-    raw = text[:budget]
-    return f"{raw}{NORMALIZED_SEPARATOR}{fold_text(raw)}"
+
+    def build(raw: str) -> str:
+        return f"{raw}{NORMALIZED_SEPARATOR}{fold_text(raw)}"
+
+    raw = text
+    stored = build(raw)
+    size = len(stored.encode("utf-8"))
+    while size > limit_bytes and raw:
+        # Shrink proportionally (slightly more, to converge quickly), then re-measure.
+        raw = raw[: max(0, int(len(raw) * limit_bytes / size) - 8)].rstrip()
+        stored = build(raw) if raw else ""
+        size = len(stored.encode("utf-8"))
+    return stored
 
 
 def asr_db_path(group_l_dir: Path, artifacts_dir: Path) -> Path:
