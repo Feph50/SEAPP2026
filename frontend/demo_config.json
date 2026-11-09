@@ -1,0 +1,10 @@
+{
+  "subtitle": "TRA CỨU KHOẢNH KHẮC TRONG VIDEO",
+  "page_title": "SEAPP 2026 · Tra cứu khoảnh khắc trong video",
+  "samples": [
+    { "label": "Xe máy trên phố đông", "field": "text", "value": "nhiều người đi xe máy trên đường phố đông đúc" },
+    { "label": "Đám cháy", "field": "text", "value": "đám cháy lớn, lính cứu hỏa phun nước dập lửa" },
+    { "label": "Chữ \"giá xăng\"", "field": "ocr", "value": "giá xăng" },
+    { "label": "Lời nói \"tai nạn giao thông\"", "field": "asr", "value": "tai nạn giao thông" }
+  ]
+}

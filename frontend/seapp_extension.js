@@ -8,6 +8,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     initDemoMode();
+    initChapters();
     initMilvusHealthCheck();
     initUploadModal();
     initTimestampSync();
@@ -444,6 +445,7 @@
         if (!res.ok) throw new Error('Upload thất bại');
         const data = await res.json();
         const jobId = data.job_id;
+        let announcedSearchable = false;
 
         // Poll progress
         pollInterval = setInterval(async () => {
@@ -454,12 +456,20 @@
 
             updateStepperUI(progress.step, progress.percent, progress.message);
 
+            // Layered ingestion: the video is searchable by image before OCR/ASR finish.
+            if (progress.searchable && !announcedSearchable && progress.status !== 'completed') {
+              announcedSearchable = true;
+              showToast(`Đã có thể tìm video ${progress.video_id} bằng hình ảnh. Chữ và lời nói đang được bổ sung...`, 'info');
+              if (typeof window.seappInvalidateChapters === 'function') window.seappInvalidateChapters(progress.video_id);
+            }
+
             if (progress.status === 'completed' || progress.percent >= 100) {
               clearInterval(pollInterval);
               submitBtn.disabled = false;
               loadVideosList();
               if (typeof window.seappCheckHealth === 'function') window.seappCheckHealth();
               showToast(`Đã nạp video ${progress.video_id}`, 'success');
+              if (typeof window.seappInvalidateChapters === 'function') window.seappInvalidateChapters(progress.video_id);
               if (progressStatusMsg) {
                 progressStatusMsg.innerHTML = `<span style="color: #10b981; font-weight: 600;">✓ Đã nạp video ${escapeHtml(progress.video_id)}</span>`;
               }
@@ -558,6 +568,39 @@
     const panel = document.querySelector('.query-panel');
     const stageList = document.getElementById('stageList');
     if (!panel || !stageList) return;
+    loadDemoConfig().then((config) => {
+      applyBranding(config);
+      renderSampleChips(panel, stageList, config.samples);
+    });
+  }
+
+  // Samples and product subtitle come from frontend/demo_config.json so the demo can switch
+  // datasets (e.g. lecture videos) without code changes. Built-in samples are the fallback.
+  async function loadDemoConfig() {
+    try {
+      const res = await fetch('./demo_config.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const samples = (Array.isArray(data.samples) ? data.samples : []).filter(
+        (s) => s && typeof s.label === 'string' && typeof s.value === 'string' && ['text', 'ocr', 'asr'].includes(s.field)
+      );
+      return { ...data, samples: samples.length ? samples : DEMO_SAMPLES };
+    } catch (e) {
+      return { samples: DEMO_SAMPLES };
+    }
+  }
+
+  function applyBranding(config) {
+    const subtitle = document.querySelector('.brand-subtitle');
+    if (subtitle && typeof config.subtitle === 'string' && config.subtitle.trim()) {
+      subtitle.textContent = config.subtitle.trim();
+    }
+    if (typeof config.page_title === 'string' && config.page_title.trim()) {
+      document.title = config.page_title.trim();
+    }
+  }
+
+  function renderSampleChips(panel, stageList, samples) {
     const box = document.createElement('section');
     box.className = 'seapp-demo-samples';
     box.setAttribute('aria-label', 'Câu hỏi mẫu');
@@ -567,7 +610,7 @@
     box.appendChild(title);
     const list = document.createElement('div');
     list.className = 'seapp-demo-samples-list';
-    DEMO_SAMPLES.forEach((sample) => {
+    samples.forEach((sample) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `seapp-demo-chip is-${sample.field}`;
@@ -578,6 +621,186 @@
     });
     box.appendChild(list);
     panel.insertBefore(box, stageList);
+  }
+
+  // =========================================================================
+  // Automatic table of contents ("Mục lục") inside the video player's side panel.
+  // Uses app.js globals: state.activeVideoItem, seekVideoToSeconds, formatVideoTime.
+  // =========================================================================
+  function initChapters() {
+    const head = document.querySelector('#videoFrameTextPanel .video-frame-text-head');
+    const details = document.getElementById('videoFrameTextDetails');
+    const player = document.getElementById('player');
+    const modalTitle = document.getElementById('modalTitle');
+    if (!head || !details || !player) return;
+
+    const cache = new Map();
+    let mode = 'transcript';
+    let loadedFor = '';
+    let currentIndex = -1;
+
+    const tabs = document.createElement('div');
+    tabs.className = 'seapp-panel-tabs';
+    tabs.setAttribute('role', 'tablist');
+    const makeTab = (key, label) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seapp-panel-tab';
+      btn.dataset.panelMode = key;
+      btn.setAttribute('role', 'tab');
+      btn.textContent = label;
+      btn.addEventListener('click', () => setMode(key));
+      tabs.appendChild(btn);
+      return btn;
+    };
+    const transcriptTab = makeTab('transcript', 'Lời thoại');
+    const chaptersTab = makeTab('chapters', 'Mục lục');
+    head.prepend(tabs);
+
+    const list = document.createElement('div');
+    list.id = 'videoChaptersList';
+    list.className = 'video-frame-text-details seapp-chapters';
+    list.hidden = true;
+    details.after(list);
+
+    function activeVideoId() {
+      try {
+        return (typeof state !== 'undefined' && state.activeVideoItem && state.activeVideoItem.video_id) || '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function fmt(ms) {
+      const seconds = Math.max(0, ms / 1000);
+      if (typeof formatVideoTime === 'function') return formatVideoTime(seconds);
+      const m = Math.floor(seconds / 60);
+      const sec = Math.floor(seconds % 60);
+      return `${m}:${String(sec).padStart(2, '0')}`;
+    }
+
+    function setMessage(text) {
+      const msg = document.createElement('div');
+      msg.className = 'video-asr-empty';
+      msg.textContent = text;
+      list.replaceChildren(msg);
+    }
+
+    function renderChapters(chapters) {
+      currentIndex = -1;
+      if (!chapters.length) {
+        setMessage('Chưa tạo được mục lục cho video này.');
+        return;
+      }
+      const items = chapters.map((ch, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'seapp-chapter';
+        btn.dataset.chapterIndex = String(idx);
+        btn.dataset.startMs = String(ch.start_ms);
+        btn.title = `Phát từ ${fmt(ch.start_ms)}`;
+        if (ch.keyframe_id) {
+          const img = document.createElement('img');
+          img.className = 'seapp-chapter-thumb';
+          img.loading = 'lazy';
+          img.alt = '';
+          img.src = `/thumbnail/${encodeURIComponent(ch.keyframe_id)}`;
+          img.addEventListener('error', () => img.remove());
+          btn.appendChild(img);
+        }
+        const body = document.createElement('span');
+        body.className = 'seapp-chapter-body';
+        const time = document.createElement('span');
+        time.className = 'seapp-chapter-time';
+        time.textContent = `${ch.index}. ${fmt(ch.start_ms)}`;
+        const title = document.createElement('span');
+        title.className = 'seapp-chapter-title';
+        title.textContent = ch.title;
+        if (ch.title_source === 'asr') title.classList.add('is-spoken');
+        body.append(time, title);
+        btn.appendChild(body);
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          if (typeof seekVideoToSeconds === 'function') {
+            seekVideoToSeconds(ch.start_ms / 1000, true);
+          } else {
+            player.currentTime = ch.start_ms / 1000;
+            player.play().catch(() => {});
+          }
+        });
+        return btn;
+      });
+      list.replaceChildren(...items);
+      highlightCurrent();
+    }
+
+    async function loadChapters(force) {
+      const vid = activeVideoId();
+      if (!vid) {
+        setMessage('Chưa mở video.');
+        return;
+      }
+      if (!force && loadedFor === vid) return;
+      loadedFor = vid;
+      if (cache.has(vid)) {
+        renderChapters(cache.get(vid));
+        return;
+      }
+      setMessage('Đang tạo mục lục...');
+      try {
+        const res = await fetch(`/api/videos/${encodeURIComponent(vid)}/chapters`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const chapters = Array.isArray(data.chapters) ? data.chapters : [];
+        cache.set(vid, chapters);
+        if (activeVideoId() === vid) renderChapters(chapters);
+      } catch (err) {
+        loadedFor = '';
+        setMessage(`Không tải được mục lục: ${err.message}`);
+      }
+    }
+
+    function highlightCurrent() {
+      if (mode !== 'chapters' || list.hidden) return;
+      const nowMs = (player.currentTime || 0) * 1000;
+      const buttons = list.querySelectorAll('.seapp-chapter');
+      let idx = -1;
+      buttons.forEach((btn, i) => {
+        if (nowMs + 250 >= Number(btn.dataset.startMs)) idx = i;
+      });
+      if (idx === currentIndex) return;
+      if (currentIndex >= 0 && buttons[currentIndex]) buttons[currentIndex].classList.remove('is-current');
+      currentIndex = idx;
+      if (idx >= 0 && buttons[idx]) {
+        buttons[idx].classList.add('is-current');
+        buttons[idx].scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function setMode(next) {
+      mode = next;
+      const showChapters = mode === 'chapters';
+      details.hidden = showChapters;
+      list.hidden = !showChapters;
+      transcriptTab.classList.toggle('is-active', !showChapters);
+      chaptersTab.classList.toggle('is-active', showChapters);
+      transcriptTab.setAttribute('aria-selected', String(!showChapters));
+      chaptersTab.setAttribute('aria-selected', String(showChapters));
+      if (showChapters) loadChapters(false);
+    }
+
+    player.addEventListener('timeupdate', highlightCurrent);
+    if (modalTitle) {
+      // openResult() sets the modal title to the video id; reload chapters when the video changes.
+      new MutationObserver(() => {
+        if (mode === 'chapters') loadChapters(false);
+      }).observe(modalTitle, { childList: true, characterData: true, subtree: true });
+    }
+    window.seappInvalidateChapters = (videoId) => {
+      if (videoId) cache.delete(videoId); else cache.clear();
+      loadedFor = '';
+    };
+    setMode('transcript');
   }
 
   // =========================================================================

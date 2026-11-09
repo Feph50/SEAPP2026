@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from .config import CONFIG, AppConfig
 from .milvus_manager import MilvusManager
 from .embedder import MetaClipEmbedder
+from .lecture import find_phrase_start
+
+AsrSegmentLoader = Callable[[str], List[Dict[str, Any]]]
 
 logger = logging.getLogger("SearchService")
 
@@ -41,10 +44,33 @@ class SearchService:
         config: AppConfig = CONFIG,
         milvus_manager: Optional[MilvusManager] = None,
         embedder: Optional[MetaClipEmbedder] = None,
+        asr_segment_loader: Optional[AsrSegmentLoader] = None,
     ):
         self.config = config
         self.milvus = milvus_manager or MilvusManager(config)
         self.embedder = embedder or MetaClipEmbedder(config)
+        # Returns a video's timestamped ASR segments; used to jump to the exact spoken second.
+        self.asr_segment_loader = asr_segment_loader
+
+    def _attach_phrase_times(self, items: List[Dict[str, Any]], keyword: str) -> None:
+        """Sets asr_start_ms/asr_end_ms on ASR hits to the segment where the phrase is spoken."""
+        if not self.asr_segment_loader or not keyword:
+            return
+        cache: Dict[str, List[Dict[str, Any]]] = {}
+        for item in items:
+            vid = item.get("video_id")
+            if not vid:
+                continue
+            if vid not in cache:
+                try:
+                    cache[vid] = self.asr_segment_loader(vid) or []
+                except Exception as exc:
+                    logger.warning("ASR segment lookup failed for %s: %s", vid, exc)
+                    cache[vid] = []
+            match = find_phrase_start(cache[vid], keyword, int(item.get("timestamp_ms") or 0))
+            if match:
+                item["asr_start_ms"] = match["start_ms"]
+                item["asr_end_ms"] = match["end_ms"]
 
     def execute_search(
         self,
@@ -134,6 +160,10 @@ class SearchService:
                         "asr_score": 1.0,
                         "match_type": "asr",
                     }
+            self._attach_phrase_times(
+                [item for item in results_by_keyframe.values() if item.get("asr_score", 0) > 0],
+                target_asr_kw,
+            )
         t_text = (time.perf_counter() - t0_text) * 1000.0
 
         # 4. Multimodal Fusion (Harmonic for Visual + OCR, linear combination for ASR)

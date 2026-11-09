@@ -917,3 +917,107 @@ body.seapp-demo-mode #quickNoteModal {
 .seapp-demo-chip.is-ocr { border-left: 3px solid #f59e0b; }
 .seapp-demo-chip.is-asr { border-left: 3px solid #10b981; }
 .seapp-demo-chip.is-text { border-left: 3px solid var(--brand, #2563eb); }
+
+/* ==========================================================================
+   Video side panel: "Lời thoại" / "Mục lục" tabs and chapter list
+   ========================================================================== */
+#videoFrameTextPanel .video-frame-text-head {
+  justify-content: space-between;
+}
+
+.seapp-panel-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line, #d2dcec);
+  border-radius: 8px;
+  background: var(--paper, #f8fafc);
+}
+
+.seapp-panel-tab {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2, #475569);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seapp-panel-tab.is-active {
+  background: var(--sheet, #fff);
+  color: var(--brand, #2563eb);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+#videoFrameTextPanel .video-frame-text-details[hidden] {
+  display: none !important;
+}
+
+.seapp-chapter {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--r-ui, 6px);
+  background: var(--sheet, #fff);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.seapp-chapter:hover,
+.seapp-chapter.is-current {
+  border-color: var(--brand, #2563eb);
+  background: var(--brand-soft, rgba(37, 99, 235, 0.06));
+}
+
+.seapp-chapter.is-current {
+  box-shadow: 0 0 0 1.5px var(--brand, #2563eb);
+}
+
+.seapp-chapter-thumb {
+  flex: none;
+  width: 72px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--line, #e2e8f0);
+}
+
+.seapp-chapter-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+  min-width: 0;
+}
+
+.seapp-chapter-time {
+  font-family: var(--f-mono, monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--brand, #2563eb);
+  font-variant-numeric: tabular-nums;
+}
+
+.seapp-chapter-title {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text, #0f172a);
+  overflow-wrap: anywhere;
+}
+
+.seapp-chapter-title.is-spoken {
+  font-style: italic;
+  color: var(--text-2, #475569);
+}

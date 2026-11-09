@@ -37,11 +37,15 @@ class AppConfig:
     ocr_rec_model_id: str = "PaddlePaddle/PP-OCRv6_medium_rec_safetensors"
     ocr_det_batch_size: int = 4
     ocr_rec_batch_size: int = 32
+    # Keyframes this similar (MetaCLIP cosine) to the last OCR'd frame reuse its text; 1.0 disables.
+    ocr_reuse_similarity: float = float(os.environ.get("SEAPP_OCR_REUSE_SIMILARITY", "0.97"))
 
     # ChunkFormer ASR settings
     asr_vi_model_id: str = "khanhld/chunkformer-ctc-large-vie"
     asr_en_model_id: str = "khanhld/chunkformer-large-en-libri-960h"
     default_asr_lang: str = "vi"
+    # Run ASR alongside OCR: "auto" (only with >= 8 GB VRAM or on CPU), "1" or "0".
+    asr_parallel: str = os.environ.get("SEAPP_ASR_PARALLEL", "auto")
 
     # Hardware & Performance
     device: str = "cuda" if torch.cuda.is_available() else "cpu"

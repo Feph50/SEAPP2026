@@ -123,6 +123,20 @@ class MilvusManager:
         mr = self.collection.insert(entities)
         return len(mr.primary_keys)
 
+    def insert_entities(self, entities: List[Dict[str, Any]]) -> List[int]:
+        """Inserts rows and returns their auto-generated primary keys."""
+        if not entities:
+            return []
+        mr = self.collection.insert(entities)
+        return [int(pk) for pk in mr.primary_keys]
+
+    def delete_ids(self, ids: List[int], chunk_size: int = 1000) -> None:
+        """Deletes rows by primary key (used to replace visual-only rows after OCR/ASR)."""
+        clean = [int(i) for i in ids]
+        for start in range(0, len(clean), chunk_size):
+            chunk = clean[start:start + chunk_size]
+            self.collection.delete(f"id in [{', '.join(str(i) for i in chunk)}]")
+
     def search_vector(
         self,
         query_vector: np.ndarray,

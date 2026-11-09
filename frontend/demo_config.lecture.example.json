@@ -1,0 +1,11 @@
+{
+  "_comment": "Mẫu cho bộ video bài giảng. Sửa câu hỏi cho khớp bài giảng thật rồi đổi tên file thành demo_config.json.",
+  "subtitle": "TRA CỨU VIDEO BÀI GIẢNG",
+  "page_title": "SEAPP 2026 · Tra cứu video bài giảng",
+  "samples": [
+    { "label": "Thầy nói \"định lý Bayes\"", "field": "asr", "value": "định lý bayes" },
+    { "label": "Slide \"Gradient Descent\"", "field": "ocr", "value": "gradient descent" },
+    { "label": "Đoạn viết bảng", "field": "text", "value": "giảng viên đang viết công thức lên bảng" },
+    { "label": "Sơ đồ kiến trúc", "field": "text", "value": "slide có sơ đồ khối kiến trúc hệ thống" }
+  ]
+}

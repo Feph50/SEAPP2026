@@ -27,6 +27,7 @@ from .keyframe_extractor import KeyframeExtractor
 from .ingestion_pipeline import VideoIngestionPipeline
 from .search_service import SearchService
 from .metrics import get_prometheus_payload, record_search_metrics
+from .lecture import asr_db_path, build_chapters, load_asr_segments, strip_normalized
 from .security import (
     escape_milvus_str,
     is_valid_video_id,
@@ -153,6 +154,7 @@ class IngestionJobManager:
                 "job_id": job_id,
                 "video_id": video_id,
                 "status": "pending",
+                "searchable": False,
                 "step": 0,
                 "total_steps": 5,
                 "percent": 0,
@@ -161,9 +163,12 @@ class IngestionJobManager:
             }
         return job_id
 
-    def update_job(self, job_id: str, step: int, total: int, msg: str, pct: int):
+    def update_job(self, job_id: str, step: int, total: int, msg: str, pct: int, searchable: Optional[bool] = None):
         with self._lock:
             if job_id in self.jobs:
+                if searchable is not None:
+                    # Becomes True once the video can be found by image (before OCR/ASR finish).
+                    self.jobs[job_id]["searchable"] = bool(searchable)
                 self.jobs[job_id].update({
                     "status": "running" if pct < 100 else "completed",
                     "step": step,
@@ -253,10 +258,13 @@ class AppServer:
             asr_engine=self.asr,
             keyframe_extractor=self.extractor,
         )
+        self._asr_segments_cache: Dict[str, List[Dict[str, Any]]] = {}
+        self._chapters_cache: Dict[str, List[Dict[str, Any]]] = {}
         self.search_service = SearchService(
             config,
             milvus_manager=self.milvus,
             embedder=self.embedder,
+            asr_segment_loader=self.get_asr_segments,
         )
 
         # Dynamic LRU In-Memory Cache for Keyframe Timelines (thread-safe, elastic)
@@ -266,6 +274,48 @@ class AppServer:
         self._configure_middlewares()
         self._configure_routes()
         self._mount_static()
+
+    def get_asr_segments(self, video_id: str) -> List[Dict[str, Any]]:
+        """Timestamped ASR segments of a video (cached; cleared when the video changes)."""
+        cached = self._asr_segments_cache.get(video_id)
+        if cached is None:
+            db = asr_db_path(self.config.group_l_artifacts_dir, self.config.artifacts_dir)
+            cached = load_asr_segments(db, video_id)
+            if len(self._asr_segments_cache) > 500:
+                self._asr_segments_cache.clear()
+            self._asr_segments_cache[video_id] = cached
+        return cached
+
+    def forget_video_caches(self, video_id: str) -> None:
+        self._asr_segments_cache.pop(video_id, None)
+        self._chapters_cache.pop(video_id, None)
+
+    def build_video_chapters(self, video_id: str) -> List[Dict[str, Any]]:
+        """Automatic table of contents from slide (OCR) changes, falling back to speech for titles."""
+        cached = self._chapters_cache.get(video_id)
+        if cached is not None:
+            return cached
+        frames: List[Dict[str, Any]] = []
+        try:
+            hits = self.milvus.collection.query(
+                expr=f'video_id == "{escape_milvus_str(video_id)}"',
+                output_fields=["keyframe_id", "timestamp_ms", "ocr_text"],
+                limit=16384,
+            )
+            frames = [
+                {
+                    "keyframe_id": h.get("keyframe_id"),
+                    "timestamp_ms": int(h.get("timestamp_ms") or 0),
+                    "ocr_text": strip_normalized(h.get("ocr_text")),
+                }
+                for h in hits
+            ]
+        except Exception as exc:
+            logger.warning("Chapter frame query failed for %s: %s", video_id, exc)
+        chapters = build_chapters(frames, self.get_asr_segments(video_id))
+        if frames:
+            self._chapters_cache[video_id] = chapters
+        return chapters
 
     def _video_id_taken(self, video_id: str) -> bool:
         return (
@@ -553,8 +603,12 @@ class AppServer:
 
             def run_background_pipeline(j_id: str, v_path: Path, v_id: str, lang: str):
                 try:
-                    def on_progress(step, total, msg, pct):
-                        self.job_manager.update_job(j_id, step, total, msg, pct)
+                    def on_progress(step, total, msg, pct, searchable=None, **_info):
+                        self.job_manager.update_job(j_id, step, total, msg, pct, searchable=searchable)
+                        if searchable:
+                            # Visual rows are in Milvus: drop stale frame/chapter caches for this id.
+                            self.frame_cache.evict(v_id)
+                            self.forget_video_caches(v_id)
 
                     # One ingestion at a time: parallel jobs would fight over GPU memory.
                     if not self._ingest_lock.acquire(blocking=False):
@@ -564,6 +618,7 @@ class AppServer:
                         res = self.pipeline.process_video(v_path, v_id, asr_lang=lang, progress_callback=on_progress)
                     finally:
                         self._ingest_lock.release()
+                        self.forget_video_caches(v_id)
                     # Automatically slice HLS stream in background so newly uploaded video is 100% ready
                     try:
                         self.ensure_hls_stream(v_id)
@@ -686,7 +741,12 @@ class AppServer:
                     if milvus_hits:
                         milvus_hits.sort(key=lambda h: h.get("timestamp_ms", 0))
                         frames = []
+                        seen_kids: set = set()
                         for h in milvus_hits:
+                            # During layered ingestion a keyframe briefly has two rows.
+                            if h.get("keyframe_id") in seen_kids:
+                                continue
+                            seen_kids.add(h.get("keyframe_id"))
                             t_ms_int = int(h.get("timestamp_ms", 0))
                             t_sec = t_ms_int / 1000.0
                             kid = h.get("keyframe_id", "")
@@ -821,38 +881,26 @@ class AppServer:
         @self.app.get("/video-asr/{video_id}")
         def video_asr(video_id: str):
             require_video_id(video_id)
-            asr_db = self.config.group_l_artifacts_dir / "asr.sqlite.bak_groupL_only"
-            if not asr_db.exists():
-                asr_db = self.config.artifacts_dir / "asr.sqlite"
             segments = []
-            if asr_db.exists():
-                try:
-                    import sqlite3
-                    with sqlite3.connect(str(asr_db)) as conn:
-                        try:
-                            rows = conn.execute(
-                                "SELECT start_ms, end_ms, text_raw FROM asr_segments WHERE video_id = ? ORDER BY start_ms",
-                                (video_id,),
-                            ).fetchall()
-                        except Exception:
-                            rows = conn.execute(
-                                "SELECT start_ms, end_ms, text FROM asr WHERE video_id = ? ORDER BY start_ms",
-                                (video_id,),
-                            ).fetchall()
-                        for idx, (s_ms, e_ms, txt) in enumerate(rows):
-                            clean_txt = str(txt).split("\n---NORMALIZED---\n")[0].strip()
-                            segments.append({
-                                "key": f"{video_id}_{idx}",
-                                "startMs": s_ms,
-                                "endMs": e_ms,
-                                "start_ms": s_ms,
-                                "end_ms": e_ms,
-                                "text": clean_txt,
-                                "text_raw": clean_txt,
-                            })
-                except Exception as e:
-                    logger.warning("Error fetching ASR for %s: %s", video_id, e)
+            try:
+                for idx, seg in enumerate(self.get_asr_segments(video_id)):
+                    segments.append({
+                        "key": f"{video_id}_{idx}",
+                        "startMs": seg["start_ms"],
+                        "endMs": seg["end_ms"],
+                        "start_ms": seg["start_ms"],
+                        "end_ms": seg["end_ms"],
+                        "text": seg["text"],
+                        "text_raw": seg["text"],
+                    })
+            except Exception as e:
+                logger.warning("Error fetching ASR for %s: %s", video_id, e)
             return {"video_id": video_id, "segments": segments}
+
+        @self.app.get("/api/videos/{video_id}/chapters")
+        def video_chapters(video_id: str):
+            require_video_id(video_id)
+            return {"video_id": video_id, "chapters": self.build_video_chapters(video_id)}
 
         @self.app.get("/api/videos")
         def list_videos():
@@ -932,8 +980,9 @@ class AppServer:
             except Exception as e:
                 logger.warning("Milvus deletion failed for %s: %s", video_id, e)
 
-            # 2. Evict video from in-memory LRU cache
+            # 2. Evict video from in-memory caches
             self.frame_cache.evict(video_id)
+            self.forget_video_caches(video_id)
 
             # 3. Remove manifest if present
             m_path = self.config.videos_dir / f"{video_id}_manifest.json"

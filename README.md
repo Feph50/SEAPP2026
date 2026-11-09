@@ -120,6 +120,8 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 | `SEAPP_ALLOW_REMOTE_ADMIN` | (tắt) | Đặt `1` để cho phép xóa video / reset database từ máy khác trong mạng LAN. Mặc định chỉ máy chạy server được làm. |
 | `SEAPP_CORS_ORIGINS` | (rỗng) | Danh sách origin được gọi API từ trang khác, phân tách bằng dấu phẩy. Giao diện chạy cùng địa chỉ server nên không cần đặt. |
 | `SEAPP_MAX_UPLOAD_MB` | `2048` | Dung lượng tối đa của một video tải lên. |
+| `SEAPP_ASR_PARALLEL` | `auto` | Chạy ASR song song với OCR. `auto`: chỉ bật khi GPU có từ 8 GB VRAM (hoặc chạy CPU); `1` bật, `0` tắt. |
+| `SEAPP_OCR_REUSE_SIMILARITY` | `0.97` | Keyframe giống khung đã OCR trước đó từ ngưỡng này (cosine MetaCLIP) sẽ dùng lại chữ, không OCR lại. `1.0` để tắt. |
 
 - `video_id` chỉ gồm chữ, số, `_`, `-`, `.`; tên file tải lên được làm sạch tự động. Upload trùng tên sẽ tự thêm hậu tố `_2`, `_3`... thay vì ghi đè.
 - Mỗi lần chỉ xử lý một video; video tải lên sau sẽ chờ trong hàng đợi.
@@ -129,3 +131,21 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 python -m pytest -q
 python scripts\seapp_doctor.py
 ```
+
+## 🎓 Dùng cho video bài giảng
+- **Lời giảng gắn theo slide:** khi nạp video, mỗi câu nói được gắn với slide đang hiện trên màn hình trong suốt thời gian slide đó tồn tại (không chỉ ±1 giây quanh keyframe), nên tìm theo lời giảng vẫn ra đúng slide dù thầy nói giữa chừng.
+- **Nhảy đúng giây câu nói:** kết quả tìm theo ASR mở video tại đúng câu chứa cụm từ (tìm không dấu vẫn được), thay vì đầu slide.
+- **Mục lục tự động:** trong trình phát, tab **Mục lục** chia video thành các chương theo lúc chữ trên màn hình đổi (slide mới); tên chương lấy từ dòng tiêu đề slide, nếu không có chữ thì lấy câu nói đầu chương (in nghiêng). API: `GET /api/videos/{video_id}/chapters`.
+- **Đổi bộ demo:** câu hỏi mẫu và dòng phụ đề lấy từ `frontend/demo_config.json`. Mẫu cho bài giảng: `frontend/demo_config.lecture.example.json` (sửa câu hỏi cho khớp video thật rồi đổi tên thành `demo_config.json`).
+
+> Video đã nạp trước thay đổi này cần nạp lại để có cách gắn lời giảng theo slide.
+
+## ⚡ Nạp video theo lớp
+Video tải lên **tìm được bằng hình ảnh ngay sau bước MetaCLIP**, không phải chờ hết pipeline:
+1. Cắt cảnh, trích keyframe (âm thanh được tách song song bằng ffmpeg).
+2. Tính vector MetaCLIP-2 và ghi ngay vào Milvus → **đã tìm được bằng hình**, giao diện báo ngay.
+3. Nhận dạng lời nói (ASR) — chạy song song với bước 4 nếu GPU đủ VRAM.
+4. Nhận dạng chữ (OCR), bỏ qua các khung gần như trùng khung trước.
+5. Ghi bản đầy đủ (kèm chữ và lời nói) rồi xóa bản chỉ có hình, video không lúc nào biến mất khỏi kết quả tìm.
+
+Thời gian từng bước được lưu trong `storage/videos/<video_id>_manifest.json` (`step_seconds`, `time_to_searchable_seconds`), dùng để lấy số liệu cho poster.

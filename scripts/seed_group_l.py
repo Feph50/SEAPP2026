@@ -27,7 +27,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend.config import CONFIG
 from backend.milvus_manager import MilvusManager
-from backend.text_norm import with_normalized_section
+from backend.lecture import fit_with_normalized
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("SeedGroupL")
@@ -110,8 +110,8 @@ def seed_group_l(limit: int = 0, batch_size: int = 5000):
                 "frame_idx": int(frame_idx or 0),
                 "image_path": str(image_path),
                 "visual_vector": vec,
-                "ocr_text": with_normalized_section(ocr_text)[:8000],
-                "asr_text": with_normalized_section(asr_text)[:8000],
+                "ocr_text": fit_with_normalized(ocr_text),
+                "asr_text": fit_with_normalized(asr_text),
             })
 
         count = milvus.insert_batch(batch_entities)
