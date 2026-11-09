@@ -249,6 +249,7 @@ class AppServer:
         self.ocr = PPOCREngine(config)
         self.asr = ChunkFormerASR(config)
         self.extractor = KeyframeExtractor(config)
+        self.text_embedder = self._load_text_embedder()
 
         self.pipeline = VideoIngestionPipeline(
             config,
@@ -257,6 +258,7 @@ class AppServer:
             ocr_engine=self.ocr,
             asr_engine=self.asr,
             keyframe_extractor=self.extractor,
+            text_embedder=self.text_embedder,
         )
         self._asr_segments_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._chapters_cache: Dict[str, List[Dict[str, Any]]] = {}
@@ -265,6 +267,7 @@ class AppServer:
             milvus_manager=self.milvus,
             embedder=self.embedder,
             asr_segment_loader=self.get_asr_segments,
+            text_embedder=self.text_embedder,
         )
 
         # Dynamic LRU In-Memory Cache for Keyframe Timelines (thread-safe, elastic)
@@ -274,6 +277,32 @@ class AppServer:
         self._configure_middlewares()
         self._configure_routes()
         self._mount_static()
+
+    def _text_search_check(self, milvus_ok: bool) -> Dict[str, Any]:
+        if self.text_embedder is None:
+            return {"name": "Tìm theo nghĩa", "ok": False, "detail": "Chưa nạp model văn bản; chữ/lời nói chỉ tìm theo từ khóa"}
+        try:
+            units = int(self.milvus.text_unit_count()) if milvus_ok else 0
+        except Exception:
+            units = 0
+        return {
+            "name": "Tìm theo nghĩa",
+            "ok": units > 0,
+            "detail": f"{self.config.text_model_id.split('/')[-1]} · {units:,} đoạn chữ/lời nói"
+            + ("" if units else " (chạy scripts/index_text_units.py)"),
+        }
+
+    def _load_text_embedder(self):
+        """Loads the multilingual text model; search falls back to keywords only if it fails."""
+        if not getattr(self.config, "semantic_text_enabled", True):
+            return None
+        try:
+            from .text_embedder import TextEmbedder
+
+            return TextEmbedder(self.config)
+        except Exception as exc:
+            logger.warning("Text embedding model unavailable (%s); OCR/ASR search uses keywords only.", exc)
+            return None
 
     def get_asr_segments(self, video_id: str) -> List[Dict[str, Any]]:
         """Timestamped ASR segments of a video (cached; cleared when the video changes)."""
@@ -518,7 +547,7 @@ class AppServer:
                     logger.warning("Milvus stats failed: %s", exc)
             return {
                 "status": "ok" if milvus_ok else "milvus_disconnected",
-                "checks": system_checks(self.config, milvus_ok, stats),
+                "checks": system_checks(self.config, milvus_ok, stats) + [self._text_search_check(milvus_ok)],
                 "device": self.config.device,
                 "gpu_dtype": self.config.gpu_dtype,
                 "milvus_stats": stats,

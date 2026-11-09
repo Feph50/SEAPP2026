@@ -149,3 +149,16 @@ def test_delete_ids_chunks():
     calls = [c.args[0] for c in mgr._collection.delete.call_args_list]
     assert len(calls) == 3
     assert calls[0].startswith("id in [0, 1, 2") and calls[2].endswith("2499]")
+
+
+def test_text_units_indexed_when_embedder_present(pipeline, tmp_path):
+    embedder = MagicMock()
+    embedder.encode_passages.side_effect = lambda texts, batch_size=64: np.zeros((len(texts), 4), dtype=np.float32)
+    pipeline.text_embedder = embedder
+    pipeline.milvus.insert_text_units.side_effect = lambda units: len(units)
+    pipeline._test["ocr"].process_frames.side_effect = lambda paths: ["Cảnh báo mưa dông lớn"] * len(paths)
+    result = pipeline.process_video(tmp_path / "v.mp4", "V")
+    units = pipeline.milvus.insert_text_units.call_args.args[0]
+    assert {u["source"] for u in units} == {"asr", "ocr"}
+    assert result["manifest"]["text_units_count"] == len(units)
+    assert "text_index" in result["manifest"]["step_seconds"]

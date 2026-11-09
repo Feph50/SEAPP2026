@@ -21,6 +21,9 @@ class MilvusManager:
         self.embedding_dim = config.embedding_dim
         self.alias = "default"
         self._collection = None
+        self.text_collection_name = getattr(config, "text_collection", "seapp_text_units")
+        self.text_dim = int(getattr(config, "text_embedding_dim", 768))
+        self._text_collection = None
         self.connect()
 
     def is_connected(self) -> bool:
@@ -122,6 +125,120 @@ class MilvusManager:
         # Milvus row-based format in pymilvus
         mr = self.collection.insert(entities)
         return len(mr.primary_keys)
+
+    # ------------------------------------------------------------------
+    # Text units: one row per ASR segment / distinct OCR text, embedded for meaning-based search
+    # ------------------------------------------------------------------
+    TEXT_UNIT_FIELDS = [
+        "video_id", "keyframe_id", "source", "start_ms", "end_ms",
+        "timestamp_ms", "frame_idx", "image_path", "text",
+    ]
+
+    def ensure_text_collection(self):
+        self.ensure_connected()
+        from pymilvus import Collection, CollectionSchema, DataType, FieldSchema, utility
+
+        if not utility.has_collection(self.text_collection_name, using=self.alias):
+            logger.info("Creating Milvus collection: %s", self.text_collection_name)
+            fields = [
+                FieldSchema(name="id", dtype=DataType.INT64, is_primary=True, auto_id=True),
+                FieldSchema(name="video_id", dtype=DataType.VARCHAR, max_length=128),
+                FieldSchema(name="keyframe_id", dtype=DataType.VARCHAR, max_length=128),
+                FieldSchema(name="source", dtype=DataType.VARCHAR, max_length=8),
+                FieldSchema(name="start_ms", dtype=DataType.INT64),
+                FieldSchema(name="end_ms", dtype=DataType.INT64),
+                FieldSchema(name="timestamp_ms", dtype=DataType.INT64),
+                FieldSchema(name="frame_idx", dtype=DataType.INT64),
+                FieldSchema(name="image_path", dtype=DataType.VARCHAR, max_length=512),
+                FieldSchema(name="text", dtype=DataType.VARCHAR, max_length=4096),
+                FieldSchema(name="text_vector", dtype=DataType.FLOAT_VECTOR, dim=self.text_dim),
+            ]
+            schema = CollectionSchema(fields=fields, description="SEAPP 2026 OCR/ASR text units (multilingual-e5)")
+            coll = Collection(name=self.text_collection_name, schema=schema, using=self.alias, consistency_level="Strong")
+            coll.create_index(
+                field_name="text_vector",
+                index_params={"metric_type": "COSINE", "index_type": "HNSW", "params": {"M": 16, "efConstruction": 200}},
+            )
+            coll.create_index(field_name="video_id", index_name="idx_text_video_id")
+            coll.create_index(field_name="source", index_name="idx_text_source")
+        else:
+            coll = Collection(name=self.text_collection_name, using=self.alias)
+        coll.load()
+        self._text_collection = coll
+        return coll
+
+    def has_text_collection(self) -> bool:
+        from pymilvus import utility
+
+        try:
+            self.ensure_connected()
+            return utility.has_collection(self.text_collection_name, using=self.alias)
+        except Exception:
+            return False
+
+    @property
+    def text_collection(self):
+        self.ensure_connected()
+        if self._text_collection is None:
+            self.ensure_text_collection()
+        return self._text_collection
+
+    def insert_text_units(self, units: List[Dict[str, Any]], batch_size: int = 2000) -> int:
+        """Units: dicts with TEXT_UNIT_FIELDS plus "text_vector" (list/np array)."""
+        total = 0
+        for start in range(0, len(units), batch_size):
+            rows = []
+            for u in units[start:start + batch_size]:
+                row = {k: u[k] for k in self.TEXT_UNIT_FIELDS}
+                row["text_vector"] = np.asarray(u["text_vector"], dtype=np.float32).tolist()
+                rows.append(row)
+            if rows:
+                mr = self.text_collection.insert(rows)
+                total += len(mr.primary_keys)
+        return total
+
+    def search_text_units(
+        self,
+        query_vector: np.ndarray,
+        top_k: int = 100,
+        source: Optional[str] = None,
+        video_id: Optional[str] = None,
+        min_similarity: float = 0.0,
+    ) -> List[Dict[str, Any]]:
+        """Meaning-based search over OCR/ASR text units; returns rows with a cosine 'similarity'."""
+        if not self.has_text_collection():
+            return []
+        filters = []
+        if source in ("ocr", "asr"):
+            filters.append(f'source == "{source}"')
+        if video_id:
+            filters.append(f'video_id == "{escape_milvus_str(video_id)}"')
+        results = self.text_collection.search(
+            data=[np.asarray(query_vector, dtype=np.float32).tolist()],
+            anns_field="text_vector",
+            param={"metric_type": "COSINE", "params": {"ef": max(int(top_k), 64)}},
+            limit=top_k,
+            expr=" and ".join(filters) or None,
+            output_fields=self.TEXT_UNIT_FIELDS,
+        )
+        hits = []
+        for hit in (results[0] if results else []):
+            sim = float(hit.score)
+            if sim < min_similarity:
+                continue
+            row = {k: hit.entity.get(k) for k in self.TEXT_UNIT_FIELDS}
+            row["similarity"] = sim
+            hits.append(row)
+        return hits
+
+    def text_unit_count(self) -> int:
+        if not self.has_text_collection():
+            return 0
+        try:
+            res = self.text_collection.query(expr="id >= 0", output_fields=["count(*)"])
+            return int(res[0]["count(*)"]) if res else 0
+        except Exception:
+            return 0
 
     def insert_entities(self, entities: List[Dict[str, Any]]) -> List[int]:
         """Inserts rows and returns their auto-generated primary keys."""
@@ -249,6 +366,8 @@ class MilvusManager:
             raise ValueError("video_id is required for deletion")
         expr = f'video_id == "{escape_milvus_str(video_id)}"'
         self.collection.delete(expr)
+        if self.has_text_collection():
+            self.text_collection.delete(expr)
         logger.info("Deleted video %s from Milvus.", video_id)
         return True
 
@@ -258,6 +377,10 @@ class MilvusManager:
 
         self.ensure_connected()
         self._collection = None
+        self._text_collection = None
+        if utility.has_collection(self.text_collection_name, using=self.alias):
+            utility.drop_collection(self.text_collection_name, using=self.alias)
+            logger.info("Dropped collection %s from Milvus.", self.text_collection_name)
         if utility.has_collection(self.collection_name, using=self.alias):
             utility.drop_collection(self.collection_name, using=self.alias)
             logger.info("Dropped collection %s from Milvus.", self.collection_name)

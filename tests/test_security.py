@@ -98,7 +98,8 @@ def test_clear_all_drops_and_recreates(offline_milvus):
          patch.object(MilvusManager, "ensure_collection") as mock_ensure:
         mock_utility.has_collection.return_value = True
         assert offline_milvus.clear_all() is True
-        mock_utility.drop_collection.assert_called_once()
+        dropped = [c.args[0] for c in mock_utility.drop_collection.call_args_list]
+        assert dropped == ["seapp_text_units", "seapp_video_moments"]  # text index goes too
         mock_ensure.assert_called_once()
 
 

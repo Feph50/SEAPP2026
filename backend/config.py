@@ -44,6 +44,14 @@ class AppConfig:
     asr_vi_model_id: str = "khanhld/chunkformer-ctc-large-vie"
     asr_en_model_id: str = "khanhld/chunkformer-large-en-libri-960h"
     default_asr_lang: str = "vi"
+    # Meaning-based search over OCR/ASR text (multilingual sentence embeddings)
+    text_model_id: str = os.environ.get("SEAPP_TEXT_MODEL", "intfloat/multilingual-e5-base")
+    text_embedding_dim: int = int(os.environ.get("SEAPP_TEXT_DIM", "768"))
+    text_collection: str = "seapp_text_units"
+    # Cosine similarity below this is treated as unrelated (E5 scores sit around 0.75-0.90).
+    text_min_similarity: float = float(os.environ.get("SEAPP_TEXT_MIN_SIM", "0.82"))
+    semantic_text_enabled: bool = os.environ.get("SEAPP_SEMANTIC_TEXT", "1") != "0"
+
     # Run ASR alongside OCR: "auto" (only with >= 8 GB VRAM or on CPU), "1" or "0".
     asr_parallel: str = os.environ.get("SEAPP_ASR_PARALLEL", "auto")
 

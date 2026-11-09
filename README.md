@@ -19,6 +19,7 @@ Dự án phát triển cho **Cuộc thi Triển lãm Ứng dụng SEAPP 2026 (UI
    - Tìm kiếm theo lời nói / giọng nói (ASR Voiceover).
    - Dung hợp đa phương thức: trung bình điều hòa có trọng số giữa điểm hình ảnh và OCR, cộng thêm điểm ASR theo trọng số (mặc định 0.6 / 0.2 / 0.2).
    - Tìm kiếm chữ (OCR/ASR) không phân biệt hoa thường và không cần gõ dấu ("ha noi" khớp "Hà Nội").
+   - **Tìm theo nghĩa** cho chữ và lời nói bằng `intfloat/multilingual-e5-base`: gõ "kẻ gian lẻn vào cửa hàng" ra câu "sau khi lẻn vào bên trong tiệm…". Khớp từ khóa chính xác vẫn được xếp trên cùng.
 3. **Định vị & Nhảy mốc thời gian Video (Jump-to-Second Player)**:
    - Kết quả trả về chính xác mốc phút:giây (`MM:SS`).
    - Bấm vào kết quả để mở video player tự động tua đến đúng khoảnh khắc đó.
@@ -82,6 +83,12 @@ python scripts\seed_group_l.py --limit 1000
 python scripts\seed_group_l.py
 ```
 
+Sau đó nạp chỉ mục tìm theo nghĩa cho chữ và lời nói (khoảng 1–2 phút, chạy lại được nhiều lần):
+```powershell
+python scripts\index_text_units.py
+```
+Video upload mới được tự động nạp chỉ mục này, không cần chạy lại script.
+
 ### 3. Khởi chạy Ứng dụng Web
 Chạy file script khởi động (bật Milvus, chờ Milvus sẵn sàng, chạy backend, tự mở trình duyệt khi model đã nạp xong):
 ```powershell
@@ -120,6 +127,9 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 | `SEAPP_ALLOW_REMOTE_ADMIN` | (tắt) | Đặt `1` để cho phép xóa video / reset database từ máy khác trong mạng LAN. Mặc định chỉ máy chạy server được làm. |
 | `SEAPP_CORS_ORIGINS` | (rỗng) | Danh sách origin được gọi API từ trang khác, phân tách bằng dấu phẩy. Giao diện chạy cùng địa chỉ server nên không cần đặt. |
 | `SEAPP_MAX_UPLOAD_MB` | `2048` | Dung lượng tối đa của một video tải lên. |
+| `SEAPP_SEMANTIC_TEXT` | `1` | `0` để tắt tìm theo nghĩa cho OCR/ASR (không nạp model văn bản, tiết kiệm ~540 MB VRAM). |
+| `SEAPP_TEXT_MODEL` / `SEAPP_TEXT_DIM` | `intfloat/multilingual-e5-base` / `768` | Model văn bản và số chiều vector. Đổi model thì phải xóa collection `seapp_text_units` và chạy lại script nạp. |
+| `SEAPP_TEXT_MIN_SIM` | `0.82` | Ngưỡng độ giống tối thiểu (cosine) để coi là liên quan. |
 | `SEAPP_ASR_PARALLEL` | `auto` | Chạy ASR song song với OCR. `auto`: chỉ bật khi GPU có từ 8 GB VRAM (hoặc chạy CPU); `1` bật, `0` tắt. |
 | `SEAPP_OCR_REUSE_SIMILARITY` | `0.97` | Keyframe giống khung đã OCR trước đó từ ngưỡng này (cosine MetaCLIP) sẽ dùng lại chữ, không OCR lại. `1.0` để tắt. |
 

@@ -9,6 +9,7 @@ from .config import CONFIG, AppConfig
 from .milvus_manager import MilvusManager
 from .embedder import MetaClipEmbedder
 from .lecture import find_phrase_start
+from .text_units import content_key, similar_keys
 
 AsrSegmentLoader = Callable[[str], List[Dict[str, Any]]]
 
@@ -45,12 +46,91 @@ class SearchService:
         milvus_manager: Optional[MilvusManager] = None,
         embedder: Optional[MetaClipEmbedder] = None,
         asr_segment_loader: Optional[AsrSegmentLoader] = None,
+        text_embedder: Optional[Any] = None,
     ):
         self.config = config
         self.milvus = milvus_manager or MilvusManager(config)
         self.embedder = embedder or MetaClipEmbedder(config)
         # Returns a video's timestamped ASR segments; used to jump to the exact spoken second.
         self.asr_segment_loader = asr_segment_loader
+        # Multilingual sentence embedder; when set, OCR/ASR queries also match by meaning.
+        self.text_embedder = text_embedder
+
+    def _semantic_score(self, similarity: float) -> float:
+        """Maps E5 cosine (useful range ~min_sim..0.92) to (0, 0.95]; an exact keyword hit stays 1.0."""
+        lo = float(getattr(self.config, "text_min_similarity", 0.82))
+        hi = max(lo + 0.01, 0.92)
+        return round(0.95 * max(0.05, min(1.0, (similarity - lo) / (hi - lo))), 4)
+
+    def _merge_semantic_text(
+        self,
+        results_by_keyframe: Dict[str, Dict[str, Any]],
+        source: str,
+        keyword: str,
+        top_k: int,
+        video_id: Optional[str],
+    ) -> int:
+        """Adds meaning-based OCR/ASR matches; returns how many units matched."""
+        if self.text_embedder is None or not hasattr(self.milvus, "search_text_units"):
+            return 0
+        try:
+            query_vec = self.text_embedder.encode_query(keyword)
+            units = self.milvus.search_text_units(
+                query_vec,
+                top_k=top_k * 2,
+                source=source,
+                video_id=video_id,
+                min_similarity=float(getattr(self.config, "text_min_similarity", 0.82)),
+            )
+        except Exception as exc:
+            logger.warning("Semantic %s search failed: %s", source, exc)
+            return 0
+
+        score_key = f"{source}_score"
+        text_key = f"{source}_text"
+        seen_moments: List[Tuple[str, str, int]] = []
+        for unit in units:
+            kid = unit.get("keyframe_id")
+            if not kid:
+                continue
+            # The same caption/sentence a few seconds apart is one moment, not several results.
+            key = content_key(unit.get("text", ""))
+            t_ms = int(unit.get("start_ms") or 0)
+            if any(v == unit["video_id"] and abs(t - t_ms) <= 15000 and similar_keys(k, key) for v, k, t in seen_moments):
+                continue
+            seen_moments.append((unit["video_id"], key, t_ms))
+            score = self._semantic_score(float(unit["similarity"]))
+            item = results_by_keyframe.get(kid)
+            if item is None:
+                item = {
+                    "id": None,
+                    "video_id": unit["video_id"],
+                    "keyframe_id": kid,
+                    "timestamp_ms": unit["timestamp_ms"],
+                    "frame_idx": unit["frame_idx"],
+                    "image_path": unit["image_path"],
+                    "ocr_text": "",
+                    "asr_text": "",
+                    "visual_score": 0.0,
+                    "ocr_score": 0.0,
+                    "asr_score": 0.0,
+                    "match_type": f"{source}_semantic",
+                }
+                results_by_keyframe[kid] = item
+            elif item.get("match_type") not in (f"{source}_semantic",):
+                item["match_type"] = "hybrid"
+            if score <= item.get(score_key, 0.0):
+                continue
+            item[score_key] = score
+            item[f"{source}_similarity"] = round(float(unit["similarity"]), 4)
+            item[f"{source}_matched_text"] = unit["text"]
+            if not item.get(text_key):
+                item[text_key] = unit["text"]
+            if source == "asr":
+                # Jump to the sentence that matched by meaning.
+                item["asr_start_ms"] = int(unit["start_ms"])
+                item["asr_end_ms"] = int(unit["end_ms"])
+        return len(units)
 
     def _attach_phrase_times(self, items: List[Dict[str, Any]], keyword: str) -> None:
         """Sets asr_start_ms/asr_end_ms on ASR hits to the segment where the phrase is spoken."""
@@ -144,6 +224,9 @@ class SearchService:
                         "match_type": "ocr",
                     }
 
+        if target_ocr_kw and ocr_weight > 0:
+            self._merge_semantic_text(results_by_keyframe, "ocr", target_ocr_kw, top_k, video_id)
+
         target_asr_kw = (asr_query or (query if asr_weight > 0 and not metaclip_weight else "")).strip()
         if target_asr_kw and asr_weight > 0:
             raw_asr = self.milvus.search_text("asr_text", target_asr_kw, limit=top_k * 2, video_id=video_id)
@@ -164,6 +247,7 @@ class SearchService:
                 [item for item in results_by_keyframe.values() if item.get("asr_score", 0) > 0],
                 target_asr_kw,
             )
+            self._merge_semantic_text(results_by_keyframe, "asr", target_asr_kw, top_k, video_id)
         t_text = (time.perf_counter() - t0_text) * 1000.0
 
         # 4. Multimodal Fusion (Harmonic for Visual + OCR, linear combination for ASR)

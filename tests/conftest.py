@@ -12,6 +12,10 @@ import numpy as np
 import pytest
 from starlette.testclient import TestClient
 
+# Unit tests never load the multilingual text model (slow, needs a download); tests that cover
+# meaning-based search inject a fake embedder instead.
+os.environ.setdefault("SEAPP_SEMANTIC_TEXT", "0")
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))

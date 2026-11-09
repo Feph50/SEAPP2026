@@ -18,6 +18,7 @@ from .asr_engine import ChunkFormerASR
 from .ocr_engine import PPOCREngine
 from .embedder import MetaClipEmbedder
 from .lecture import assign_segments_to_keyframes, fit_with_normalized
+from .text_units import build_text_units, index_text_units
 
 logger = logging.getLogger("VideoIngestionPipeline")
 
@@ -73,8 +74,11 @@ class VideoIngestionPipeline:
         ocr_engine: Optional[PPOCREngine] = None,
         asr_engine: Optional[ChunkFormerASR] = None,
         keyframe_extractor: Optional[KeyframeExtractor] = None,
+        text_embedder: Optional[Any] = None,
     ):
         self.config = config
+        # Optional: multilingual sentence embedder for meaning-based OCR/ASR search.
+        self.text_embedder = text_embedder
         self.milvus = milvus_manager or MilvusManager(config)
         self.embedder = embedder or MetaClipEmbedder(config)
         self.ocr = ocr_engine or PPOCREngine(config)
@@ -215,6 +219,19 @@ class VideoIngestionPipeline:
             self.milvus.delete_ids(visual_ids)
         self._persist_asr(video_id, keyframes, asr_segments)
 
+        text_units_count = 0
+        if self.text_embedder is not None:
+            with timed("text_index"):
+                try:
+                    units = build_text_units(
+                        video_id, keyframes, asr_segments,
+                        {kf["keyframe_id"]: ocr_by_idx.get(anchors[idx], "") for idx, kf in enumerate(keyframes)},
+                    )
+                    text_units_count = index_text_units(units, self.text_embedder, self.milvus)
+                except Exception as exc:
+                    logger.warning("Text indexing failed for %s: %s. Keyword search still works.", video_id, exc)
+            free_gpu()
+
         timings["total"] = round(time.perf_counter() - started, 2)
         update_progress(5, 5, f"Hoàn tất! Đã nạp {inserted_count} khung hình ({timings['total']:.1f}s).", 100, searchable=True)
 
@@ -226,6 +243,7 @@ class VideoIngestionPipeline:
             "ocr_frames_processed": len(unique_idx),
             "ocr_frames_reused": len(keyframes) - len(unique_idx),
             "asr_parallel": parallel_asr,
+            "text_units_count": text_units_count,
             "elapsed_seconds": timings["total"],
             "time_to_searchable_seconds": timings["time_to_searchable"],
             "step_seconds": timings,
