@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SEAPP 2026 · Multimodal Retrieval</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=20261109-demo-mode" />
+  <link rel="stylesheet" href="./seapp_extension.css?v=20261109-demo-mode" />
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-info">
+          <strong class="brand-name">SEAPP 2026</strong>
+          <span class="brand-subtitle">MULTIMODAL RETRIEVAL</span>
+        </div>
+        <button id="quickNoteBtn" class="ghost compact" type="button" title="Note (Phím tắt: Tab)" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>
+        </button>
+      </div>
+      <div class="top-actions" style="margin-left: auto; display: flex; align-items: center; gap: 10px;">
+        <button id="uploadVideoModalBtn" class="upload-nav-btn" type="button" title="Upload Video & Real-time Ingestion">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Upload Video</span>
+        </button>
+        <div id="milvusStatusPill" class="milvus-status-pill">
+          <span class="status-indicator-dot"></span>
+          <span id="milvusStatusText">Milvus: Connecting...</span>
+        </div>
+        <button id="logOpenBtn" class="ghost compact log-btn status-pill ok" type="button" title="Bấm để xem log chi tiết" aria-label="Xem log trạng thái">
+          <svg class="top-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="16" y1="13" x2="8" y2="13"/>
+            <line x1="16" y1="17" x2="8" y2="17"/>
+            <polyline points="10 9 9 9 8 9"/>
+          </svg>
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="logStatusText" class="log-status-text">Ready</span>
+        </button>
+      </div>
+    </header>
+
+    <aside class="query-panel">
+
+
+      <div id="stageList" class="stage-list"></div>
+      <div class="search-options">
+        <label class="video-query-field"><span class="query-field-heading"><b class="query-field-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m10 9 5 3-5 3Z"></path></svg></b>Video Query</span>
+          <input id="videoFilter" type="text" placeholder="Để trống để tìm toàn bộ video" autocomplete="off" />
+        </label>
+      </div>
+      <div id="status" class="status-text" hidden>Sẵn sàng.</div>
+    </aside>
+
+    <main class="results-area grid-bg">
+      <section class="result-toolbar">
+        <div class="result-summary">
+          <strong id="resultCount">0 kết quả</strong>
+          <button id="searchTimingBtn" class="timing-trigger" type="button" title="Xem chi tiết thời gian tìm kiếm" disabled>
+            Tổng thời gian: chưa có
+          </button>
+          <span id="searchMeta"></span>
+        </div>
+      </section>
+      <section id="activeQueryContent" class="active-query-content" hidden></section>
+      <section id="errorBanner" class="error-banner" hidden></section>
+      <section id="results" class="results"></section>
+    </main>
+  </div>
+
+  <div id="videoModal" class="video-modal" hidden>
+    <div class="modal-backdrop" data-close-video></div>
+    <section class="modal-panel video-panel" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <header class="modal-head video-head">
+        <strong id="modalTitle">Trình phát video</strong>
+        <button id="closeVideoBtn" class="modal-close-btn" type="button" title="Đóng video (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+      <div id="videoActiveQueryContent" class="video-active-query-content" hidden></div>
+      <div class="video-main-layout">
+        <div class="video-player-column">
+          <div class="video-playback-row">
+            <div id="videoShell" class="video-shell">
+              <video id="player" class="modal-video" playsinline preload="auto"></video>
+              <div id="videoScrubHud" class="video-scrub-hud" aria-live="polite" hidden></div>
+            </div>
+            <section id="videoFrameTextPanel" class="video-frame-text-panel" aria-live="polite" hidden>
+              <div class="video-frame-text-head">
+                <span id="videoFrameTextLabel">Chưa xác định frame</span>
+              </div>
+              <div id="videoFrameTextDetails" class="image-text-details video-frame-text-details"></div>
+            </section>
+          </div>
+          <div class="video-controls" aria-label="Điều khiển video">
+            <div class="video-control-row">
+              <div class="video-control-left">
+                <button id="videoBackBtn" class="video-icon-btn" type="button" title="Lùi 5 giây" aria-label="Lùi 5 giây">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <button id="videoPlayBtn" class="video-icon-btn video-main-play" type="button" title="Phát/Tạm dừng" aria-label="Phát/Tạm dừng"></button>
+                <button id="videoForwardBtn" class="video-icon-btn" type="button" title="Tiến 5 giây" aria-label="Tiến 5 giây">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+                <div id="videoVolumeControl" class="video-popover-control">
+                  <button id="videoVolumeBtn" class="video-icon-btn" type="button" title="Điều chỉnh âm lượng" aria-label="Điều chỉnh âm lượng" aria-expanded="false"></button>
+                  <div id="videoVolumePopover" class="video-popover video-volume-popover" hidden>
+                    <input id="videoVolumeSlider" type="range" min="0" max="100" value="100" step="1" aria-label="Âm lượng" />
+                    <span id="videoVolumeValue">100%</span>
+                  </div>
+                </div>
+              </div>
+              <div class="video-control-center">
+                <input id="videoProgress" class="video-progress" type="range" min="0" max="1000" value="0" step="1" aria-label="Tua video" />
+                <span id="videoTime" class="video-time">0:00 / 0:00</span>
+              </div>
+              <div class="video-control-right" aria-label="Tác vụ và phát">
+                <div class="video-btn-group">
+                  <div id="videoSpeedControl" class="video-popover-control">
+                    <button id="videoSpeedBtn" class="video-rate-btn is-active" type="button" title="Chọn tốc độ phát" aria-label="Chọn tốc độ phát" aria-expanded="false">x1</button>
+                    <div id="videoSpeedMenu" class="video-popover video-speed-menu" role="menu" hidden>
+                      <button class="video-speed-option" type="button" role="menuitemradio" aria-checked="false" data-rate="0.25"><i data-lucide="check"></i><span>x0.25</span></button>
+                      <button class="video-speed-option" type="button" role="menuitemradio" aria-checked="false" data-rate="0.5"><i data-lucide="check"></i><span>x0.5</span></button>
+                      <button class="video-speed-option is-active" type="button" role="menuitemradio" aria-checked="true" data-rate="1"><i data-lucide="check"></i><span>x1</span></button>
+                      <button class="video-speed-option" type="button" role="menuitemradio" aria-checked="false" data-rate="2"><i data-lucide="check"></i><span>x2</span></button>
+                      <button class="video-speed-option" type="button" role="menuitemradio" aria-checked="false" data-rate="5"><i data-lucide="check"></i><span>x5</span></button>
+                      <button class="video-speed-option" type="button" role="menuitemradio" aria-checked="false" data-rate="10"><i data-lucide="check"></i><span>x10</span></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="video-btn-group">
+                  <button id="videoTextToggleBtn" class="video-context-btn video-text-toggle-btn" type="button" title="Hiện hoặc ẩn ASR tại thời điểm video đang phát" aria-pressed="true"><i data-lucide="mic"></i>ASR</button>
+                  <button id="expandShotContextBtn" class="video-context-btn" type="button" title="Xem toàn bộ 24 shot lân cận" disabled hidden style="display: none !important;"><i data-lucide="gallery-horizontal-end"></i>24 shot</button>
+                  <button id="expandFrameContextBtn" class="video-context-btn" type="button" title="Xem 48 frame lân cận frame đang hiển thị" hidden style="display: none !important;"><i data-lucide="images"></i>48 frame</button>
+                  <button id="videoFullscreenBtn" class="video-icon-btn" type="button" title="Toàn màn hình" aria-label="Toàn màn hình" hidden style="display: none !important;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+                </div>
+              </div>
+            </div>
+            <div id="videoFrameStrip" class="video-frame-strip" aria-label="Frame lân cận"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="shotOverviewModal" class="video-modal shot-overview-modal" hidden>
+    <div class="modal-backdrop" data-close-shot-overview></div>
+    <section class="modal-panel shot-overview-panel" role="dialog" aria-modal="true" aria-labelledby="shotOverviewTitle">
+      <header class="modal-head image-head">
+        <strong id="shotOverviewTitle">24 shot lân cận</strong>
+        <button id="closeShotOverviewBtn" class="modal-close-btn" type="button" title="Đóng toàn cảnh (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+      <div id="shotOverviewGrid" class="shot-overview-grid"></div>
+    </section>
+  </div>
+  <div id="frameOverviewModal" class="video-modal shot-overview-modal" hidden>
+    <div class="modal-backdrop" data-close-frame-overview></div>
+    <section class="modal-panel shot-overview-panel" role="dialog" aria-modal="true" aria-labelledby="frameOverviewTitle">
+      <header class="modal-head image-head">
+        <strong id="frameOverviewTitle">48 frame lân cận</strong>
+        <button id="closeFrameOverviewBtn" class="modal-close-btn" type="button" title="Đóng danh sách frame (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+      <div id="frameOverviewGrid" class="shot-overview-grid frame-overview-grid"></div>
+    </section>
+  </div>
+  <div id="imageModal" class="video-modal image-modal" hidden>
+    <div class="modal-backdrop" data-close-image></div>
+    <section class="modal-panel image-panel" role="dialog" aria-modal="true" aria-labelledby="imageTitle">
+      <header class="modal-head image-head">
+        <strong id="imageTitle">Frame</strong>
+        <div class="image-head-actions">
+          <button id="closeImageBtn" class="modal-close-btn" type="button" title="Đóng frame (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+        </div>
+      </header>
+      <div class="image-shell">
+        <img id="imagePreview" class="modal-image" alt="" />
+      </div>
+      <div class="image-details">
+        <div id="imageMeta" class="image-meta" hidden style="display: none !important;"></div>
+        <div id="imageTextDetails" class="image-text-details"></div>
+      </div>
+    </section>
+  </div>
+  <div id="logModal" class="video-modal log-modal" hidden>
+    <div class="modal-backdrop" data-close-log></div>
+    <section class="dres-panel log-panel" role="dialog" aria-modal="true" aria-labelledby="logTitle" style="width: min(680px, 94vw); max-width: 94vw;">
+      <header class="modal-head" style="display: flex; align-items: center; justify-content: space-between;">
+        <strong id="logTitle" style="display: flex; align-items: center; gap: 8px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Log</span>
+        </strong>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="copyLogBtn" class="ghost compact" type="button" title="Sao chép toàn bộ log" style="font-size: 11px;">Sao chép</button>
+          <button id="closeLogBtn" class="modal-close-btn" type="button" title="Đóng log (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+        </div>
+      </header>
+      <pre id="logContent" class="log-content">Chưa có log.</pre>
+    </section>
+  </div>
+  <div id="timingModal" class="video-modal timing-modal" hidden>
+    <div class="modal-backdrop" data-close-timing></div>
+    <section class="timing-panel" role="dialog" aria-modal="true" aria-labelledby="timingTitle">
+      <header class="modal-head">
+        <strong id="timingTitle">Chi tiết thời gian tìm kiếm</strong>
+        <button id="closeTimingBtn" class="modal-close-btn" type="button" title="Đóng bảng thời gian (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+      <div class="timing-body">
+        <div class="timing-overview" aria-label="Tổng quan thời gian">
+          <div>
+            <span>Người dùng chờ</span>
+            <strong id="timingClientTotal">—</strong>
+          </div>
+          <div>
+            <span>Backend xử lý</span>
+            <strong id="timingBackendTotal">—</strong>
+          </div>
+          <div>
+            <span>Ngoài backend</span>
+            <strong id="timingOutsideBackend">—</strong>
+          </div>
+        </div>
+        <p id="timingBackendNote" class="timing-note"></p>
+        <div class="timing-table-wrap">
+          <table class="timing-table">
+            <thead>
+              <tr>
+                <th scope="col">Công đoạn</th>
+                <th scope="col">Thời gian</th>
+                <th scope="col">Ý nghĩa</th>
+              </tr>
+            </thead>
+            <tbody id="timingTableBody"></tbody>
+          </table>
+        </div>
+        <p class="timing-footnote">“Người dùng chờ” được tính chính xác từ lúc bấm gửi request đến khi ảnh đầu tiên được phản hồi về lại trình duyệt.</p>
+      </div>
+    </section>
+  </div>
+  <div id="shortcutsModal" class="video-modal shortcuts-modal" hidden>
+    <div class="modal-backdrop" data-close-shortcuts></div>
+    <section class="modal-panel shortcuts-panel" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+      <header class="modal-head">
+        <strong id="shortcutsTitle" style="display: flex; align-items: center; gap: 8px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Cài đặt & Phím tắt</span>
+        </strong>
+        <button id="closeShortcutsBtn" class="modal-close-btn" type="button" title="Đóng bảng phím tắt (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+      <div class="shortcuts-body">
+        <div class="shortcuts-list">
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>/</kbd></div>
+            <div class="shortcut-desc">Tìm kiếm (Focus ô text)</div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>Alt</kbd> + <kbd>A</kbd></div>
+            <div class="shortcut-desc">Thêm Stage</div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>Alt</kbd> + <kbd>D</kbd></div>
+            <div class="shortcut-desc">Xóa Stage cuối</div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>Tab</kbd></div>
+            <div class="shortcut-desc">Bật / Đóng Ghi chú (Note)</div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>Esc</kbd></div>
+            <div class="shortcut-desc">Đóng cửa sổ / Dừng phát</div>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-keys"><kbd>?</kbd></div>
+            <div class="shortcut-desc">Trợ giúp phím tắt</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <!-- Floating Bottom-Left Settings/Shortcuts Button -->
+  <button id="shortcutsBtn" class="floating-shortcuts-btn" type="button" title="Cài đặt & Phím tắt (Phím ?)" aria-label="Cài đặt & Phím tắt">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+  
+  <div id="quickNoteModal" class="video-modal quick-note-modal" hidden>
+    <div class="modal-backdrop" data-close-note></div>
+    <section class="modal-panel quick-note-panel" role="dialog" aria-modal="true" aria-labelledby="quickNoteTitle">
+      <header class="modal-head" style="display: flex; align-items: center; justify-content: space-between;">
+        <strong id="quickNoteTitle" style="display: flex; align-items: center; gap: 6px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>
+          <span>Note</span>
+        </strong>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span id="quickNoteStatus" class="note-status-saved">Đồng bộ cả đội</span>
+          <button id="clearQuickNoteBtn" class="ghost compact" type="button" title="Xóa toàn bộ ghi chú" style="font-size: 11px; padding: 2px 6px;">Xóa hết</button>
+          <button id="closeQuickNoteBtn" class="modal-close-btn" type="button" title="Đóng note (Phím tắt: Esc hoặc Tab)" aria-label="Đóng">&times;</button>
+        </div>
+      </header>
+      <div class="quick-note-body">
+        <textarea id="quickNoteTextarea" class="quick-note-textarea" placeholder="Nhập ghi chú tại đây... Tự động đồng bộ thời gian thực cho cả đội." spellcheck="false"></textarea>
+      </div>
+    </section>
+  </div>
+  <!-- SEAPP 2026: Real-time Video Ingestion & Data Management Modal -->
+  <div id="uploadVideoModal" class="seapp-modal-backdrop" hidden>
+    <div class="seapp-modal-card">
+      <header class="seapp-modal-head">
+        <h3>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Quản lý Video
+        </h3>
+        <button id="closeUploadModalBtn" class="modal-close-btn seapp-modal-close-btn" type="button" title="Đóng (Phím tắt: Esc)" aria-label="Đóng">&times;</button>
+      </header>
+
+      <!-- Tab Navigation -->
+      <div class="seapp-tabs-nav" role="tablist">
+        <button id="tabUploadBtn" class="seapp-tab-btn active" type="button" role="tab" aria-selected="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Tải lên</span>
+        </button>
+        <button id="tabManageBtn" class="seapp-tab-btn" type="button" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>Kho video</span>
+          <span id="customVideoBadge" class="seapp-badge-counter" style="display: none;">0</span>
+        </button>
+      </div>
+
+      <div class="seapp-modal-body">
+        <!-- TAB 1: TẢI LÊN VIDEO MỚI -->
+        <div id="tabUploadView" class="seapp-tab-content active">
+          <div id="seappDropzone" class="seapp-dropzone">
+            <input type="file" id="videoFileInput" accept="video/mp4,video/x-m4v,video/*" hidden />
+            <svg class="seapp-dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+            <div class="seapp-dropzone-text">Chọn hoặc kéo thả video</div>
+            <div class="seapp-dropzone-sub">MP4, MKV, WebM</div>
+          </div>
+
+          <div id="selectedFileInfo" class="seapp-form-row" hidden>
+            <span style="font-size: 12.5px; color: var(--brand, #2563eb); font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 10 4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14v-4z"/><rect width="14" height="12" x="1" y="6" rx="2"/></svg>
+              <span id="selectedFileName"></span>
+            </span>
+          </div>
+
+          <div class="seapp-form-row">
+            <div class="seapp-form-group">
+              <label for="customVideoId">Mã:</label>
+              <input type="text" id="customVideoId" class="seapp-input" placeholder="Mặc định theo tên file" />
+            </div>
+            <div class="seapp-form-group">
+              <label for="asrLangSelect">ASR:</label>
+              <select id="asrLangSelect" class="seapp-select">
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="startIngestionBtn" class="seapp-btn-submit" type="button" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            Nạp video
+          </button>
+
+          <!-- Live Stepper Progress -->
+          <div id="seappProgressPanel" class="seapp-progress-panel" hidden>
+            <div class="seapp-progress-header">
+              <span id="seappProgressStatusMsg">Đang xử lý...</span>
+              <span id="seappProgressPercent" style="color: #60a5fa;">0%</span>
+            </div>
+            <div class="seapp-progress-bar-bg">
+              <div id="seappProgressBar" class="seapp-progress-bar-fill"></div>
+            </div>
+            <div class="seapp-stepper-list">
+              <div id="stepItem1" class="seapp-step-item">
+                <span class="seapp-step-icon">1</span>
+                <span>Keyframes</span>
+              </div>
+              <div id="stepItem2" class="seapp-step-item">
+                <span class="seapp-step-icon">2</span>
+                <span>ASR</span>
+              </div>
+              <div id="stepItem3" class="seapp-step-item">
+                <span class="seapp-step-icon">3</span>
+                <span>OCR</span>
+              </div>
+              <div id="stepItem4" class="seapp-step-item">
+                <span class="seapp-step-icon">4</span>
+                <span>MetaCLIP-2</span>
+              </div>
+              <div id="stepItem5" class="seapp-step-item">
+                <span class="seapp-step-icon">5</span>
+                <span>Lưu Milvus</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: KHO VIDEO & QUẢN LÝ DỮ LIỆU -->
+        <div id="tabManageView" class="seapp-tab-content" hidden>
+          <div class="seapp-manage-toolbar">
+            <div class="seapp-manage-stats">
+              <span class="seapp-status-badge system">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>50 gốc</span>
+              </span>
+              <span class="seapp-status-badge custom" id="manageCustomBadge">
+                <span class="seapp-status-dot"></span>
+                <span>0 tự nạp</span>
+              </span>
+            </div>
+            <div class="seapp-manage-actions">
+              <button id="manageRefreshBtn" class="seapp-btn-secondary compact" type="button" title="Làm mới">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                <span>Làm mới</span>
+              </button>
+              <button id="manageResetCustomBtn" class="seapp-btn-danger compact" type="button" style="display: none;" title="Xóa toàn bộ video tự nạp">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                <span>Xóa tất cả</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="manageVideosList" class="seapp-videos-table-wrap">
+            <div class="seapp-empty-state">Đang tải...</div>
+          </div>
+        </div>
+
+        <!-- HỘP THOẠI XÁC NHẬN XÓA AN TOÀN -->
+        <div id="deleteConfirmOverlay" class="seapp-confirm-overlay" hidden>
+          <div class="seapp-confirm-card">
+            <div class="seapp-confirm-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18"/>
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+                <line x1="10" y1="11" x2="10" y2="17"/>
+                <line x1="14" y1="11" x2="14" y2="17"/>
+              </svg>
+            </div>
+            <h4 id="deleteConfirmTitle">Xóa video</h4>
+            <p id="deleteConfirmDesc">Xóa <strong id="deleteTargetVid"></strong>?</p>
+            <div class="seapp-confirm-actions">
+              <button id="cancelDeleteBtn" class="seapp-btn-secondary" type="button">Hủy</button>
+              <button id="confirmDeleteBtn" class="seapp-btn-danger" type="button">Xóa</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/hls.min.js?v=1.5.18"></script>
+  <script src="./vendor/lucide.min.js?v=1.27.0"></script>
+  <script src="./app.js?v=20261109-demo-mode"></script>
+  <script src="./seapp_extension.js?v=20261109-demo-mode"></script>
+</body>
+</html>

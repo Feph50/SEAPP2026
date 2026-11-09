@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SEAPP 2026 · Trạng thái hệ thống</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #fff; --text: #0f172a; --muted: #64748b; --line: #e2e8f0; --ok: #16a34a; --bad: #dc2626; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b1120; --card: #111827; --text: #e5e7eb; --muted: #94a3b8; --line: #1f2937; --ok: #22c55e; --bad: #f87171; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 16px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    p.sub { margin: 0 0 20px; color: var(--muted); }
+    ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    li { display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; border-top: 1px solid var(--line); }
+    li:first-child { border-top: none; }
+    .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); transform: translateY(1px); }
+    .ok .dot { background: var(--ok); }
+    .name { flex: none; width: 90px; font-weight: 600; }
+    .detail { color: var(--muted); overflow-wrap: anywhere; }
+    .summary { margin: 16px 0 0; font-weight: 600; }
+    .summary.ok { color: var(--ok); } .summary.bad { color: var(--bad); }
+    a { color: inherit; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Trạng thái hệ thống</h1>
+    <p class="sub">Kiểm tra trước khi demo. Trang tự làm mới mỗi 5 giây. <a href="./">Về trang tìm kiếm</a></p>
+    <ul id="checks"><li><span class="detail">Đang kiểm tra...</span></li></ul>
+    <p id="summary" class="summary"></p>
+  </main>
+  <script>
+    async function refresh() {
+      const list = document.getElementById('checks');
+      const summary = document.getElementById('summary');
+      let checks = [];
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        checks = (await res.json()).checks || [];
+        checks.unshift({ name: 'Backend', ok: true, detail: 'Đang chạy' });
+      } catch (err) {
+        checks = [{ name: 'Backend', ok: false, detail: 'Không gọi được /api/health: ' + err.message }];
+      }
+      list.replaceChildren(...checks.map(c => {
+        const li = document.createElement('li');
+        li.className = c.ok ? 'ok' : 'bad';
+        const dot = document.createElement('span'); dot.className = 'dot';
+        const name = document.createElement('span'); name.className = 'name'; name.textContent = c.name;
+        const detail = document.createElement('span'); detail.className = 'detail'; detail.textContent = c.detail || '';
+        li.append(dot, name, detail);
+        return li;
+      }));
+      const allOk = checks.every(c => c.ok);
+      summary.className = 'summary ' + (allOk ? 'ok' : 'bad');
+      summary.textContent = allOk ? 'Sẵn sàng demo.' : 'Chưa sẵn sàng, xem các mục màu đỏ.';
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

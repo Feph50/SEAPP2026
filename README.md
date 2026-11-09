@@ -1,0 +1,131 @@
+# SEAPP 2026: Multimodal Video Retrieval System
+### *Real-time Video Ingestion, Scene-Text OCR, Multilingual ASR & MetaCLIP-2 Semantic Search*
+
+Dự án phát triển cho **Cuộc thi Triển lãm Ứng dụng SEAPP 2026 (UIT)**, kế thừa nền tảng nghiên cứu từ bài báo khoa học SOICT 2026: *"Hierarchical OCR Refinement and Object-Grounded Motion Retrieval for Interactive Video Search"*.
+
+---
+
+## 🌟 Tính năng Cốt lõi
+1. **Real-time Video Ingestion Pipeline (Upload -> tìm kiếm được ngay khi xử lý xong)**:
+   - Người dùng tải lên bất kỳ video nào (`.mp4`, `.mov`, `.mkv`).
+   - Tự động phân tách cảnh & trích xuất keyframe chất lượng cao bằng **OmniShotCut**.
+   - Bóc tách giọng nói tiếng Việt / tiếng Anh bằng **ChunkFormer ASR** (`khanhld/chunkformer-ctc-large-vie` & `khanhld/chunkformer-large-en-libri-960h`).
+   - Nhận diện văn bản trên khung hình bằng **PP-OCRv6 Safetensors** (`PaddlePaddle/PP-OCRv6_medium`).
+   - Tính toán vector đặc trưng hình ảnh bằng **MetaCLIP-2** (`facebook/metaclip-2-worldwide-b16-384`).
+   - Nạp dữ liệu vào **Milvus Standalone** theo thời gian thực kèm thanh tiến trình trực quan (**Live Stepper**).
+2. **Truy vấn Đa phương thức (Multimodal Retrieval)**:
+   - Tìm kiếm theo nội dung hình ảnh (Visual Semantic).
+   - Tìm kiếm theo chữ xuất hiện trên video (Scene-text OCR).
+   - Tìm kiếm theo lời nói / giọng nói (ASR Voiceover).
+   - Dung hợp đa phương thức: trung bình điều hòa có trọng số giữa điểm hình ảnh và OCR, cộng thêm điểm ASR theo trọng số (mặc định 0.6 / 0.2 / 0.2).
+   - Tìm kiếm chữ (OCR/ASR) không phân biệt hoa thường và không cần gõ dấu ("ha noi" khớp "Hà Nội").
+3. **Định vị & Nhảy mốc thời gian Video (Jump-to-Second Player)**:
+   - Kết quả trả về chính xác mốc phút:giây (`MM:SS`).
+   - Bấm vào kết quả để mở video player tự động tua đến đúng khoảnh khắc đó.
+
+---
+
+## 📁 Cấu trúc Mã nguồn (Thiết kế OOP Tối giản)
+
+```text
+D:\SEAPP_2026_Website\
+├── docker-compose.yml          # Milvus Standalone (etcd, minio, milvus v2.4.15)
+├── start_app.ps1               # Script khởi động Milvus & FastAPI Backend
+├── backend\                    # Thư mục backend phẳng duy nhất (Chuẩn OOP)
+│   ├── config.py               # Class AppConfig (Cấu hình hệ thống & đường dẫn)
+│   ├── milvus_manager.py       # Class MilvusManager (Quản lý collection & HNSW search)
+│   ├── embedder.py             # Class MetaClipEmbedder (Encode text & batch frames)
+│   ├── ocr_engine.py           # Class PPOCREngine (PP-OCRv6 det & rec safetensors)
+│   ├── asr_engine.py           # Class ChunkFormerASR (Hỗ trợ model VI & EN)
+│   ├── keyframe_extractor.py   # Class KeyframeExtractor (OmniShotCut streaming)
+│   ├── ingestion_pipeline.py   # Class VideoIngestionPipeline (Điều phối upload realtime)
+│   ├── search_service.py       # Class SearchService (Dung hợp điểm Harmonic + ASR)
+│   └── server.py               # Class AppServer (FastAPI, SSE progress, video stream)
+├── frontend\                   # Kế thừa frontend Prometheus + Bổ sung UI Upload & Progress
+│   ├── index.html              # Giao diện chính (giữ nguyên bảng query đa phương thức)
+│   ├── seapp_extension.css     # CSS cho Upload Modal, Stepper, Milvus Status
+│   └── seapp_extension.js      # JS xử lý upload, progress polling, jump-to-timestamp
+├── storage\                    # Nơi lưu trữ dữ liệu cục bộ (100% bên trong SEAPP_2026_Website)
+│   ├── artifacts\              # Kho dữ liệu precomputed dành riêng cho SEAPP
+│   │   └── group_l\            # 37,805 vector MetaCLIP-2, records, OCR, ASR cho 50 video đại diện (L21..L30)
+│   ├── videos\                 # File video người dùng tải lên
+│   ├── keyframes\              # Thư mục frames (37,805 ảnh keyframe của 50 video đã trích xuất, ts_ms.npy)
+│   └── audio\                  # File audio wav và transcript
+└── scripts\
+    └── seed_group_l.py         # Nạp kho dữ liệu 50 Video L (37,805 frame) vào Milvus
+```
+
+---
+
+## 🚀 Hướng dẫn Chạy Hệ thống
+
+### 1. Khởi động Cơ sở dữ liệu Milvus
+Mở PowerShell và chạy:
+```powershell
+docker compose up -d
+```
+Kiểm tra trạng thái Milvus:
+```powershell
+docker compose ps
+```
+
+### 2. Nạp dữ liệu Video L có sẵn vào Milvus (Chỉ cần chạy 1 lần)
+> Script seed không tự xóa dữ liệu cũ. Nếu collection đã có dữ liệu, reset trước (từ chính máy chạy server):
+> `Invoke-RestMethod -Method Post http://localhost:9090/api/admin/reset_database`, rồi mới seed lại.
+
+Để nạp thử 1,000 frames (kiểm thử nhanh trong 5 giây):
+```powershell
+python scripts\seed_group_l.py --limit 1000
+```
+Để nạp toàn bộ 37,805 frames của Group L (50 video):
+```powershell
+python scripts\seed_group_l.py
+```
+
+### 3. Khởi chạy Ứng dụng Web
+Chạy file script khởi động (bật Milvus, chờ Milvus sẵn sàng, chạy backend, tự mở trình duyệt khi model đã nạp xong):
+```powershell
+.\start_app.ps1           # mở trình duyệt thường
+.\start_app.ps1 -Kiosk    # mở Edge toàn màn hình cho gian triển lãm
+```
+Trang kiểm tra trước khi demo: **`http://localhost:9090/status.html`** (Milvus, GPU, FFmpeg, ổ đĩa).
+Hoặc chạy trực tiếp server:
+```powershell
+python -m backend.server
+```
+Mở trình duyệt truy cập: **`http://localhost:9090`**
+
+---
+
+## 💡 Kịch bản Demo tại Triển lãm SEAPP 2026
+1. **Tìm kiếm trên kho video có sẵn (Group L)**:
+   - Thử các câu truy vấn phức tạp bằng tiếng Việt (Visual, OCR, ASR).
+   - Bấm vào thẻ kết quả để trình phát video tua đến đúng giây đó.
+2. **Demo Upload Video mới thời gian thực**:
+   - Bấm nút **"Upload Video"** ở góc trên thanh Topbar.
+   - Kéo thả 1 video mới bất kỳ (bản tin, bài giảng, clip ngắn).
+   - Chọn ngôn ngữ giọng nói: Tiếng Việt hoặc Tiếng Anh.
+   - Bấm **"Bắt đầu Xử lý"** $\rightarrow$ Thanh **Live Stepper** chạy từng bước từ 0% đến 100% (cắt frame, ASR, OCR, MetaCLIP, lưu vào Milvus).
+   - Ngay sau khi hoàn tất, gõ từ khóa vừa xuất hiện trong video đó để tìm kiếm ngay lập tức!
+
+---
+
+## 🎛️ Chế độ hiển thị
+- **Chế độ demo (mặc định):** ẩn các công cụ dành cho thi đấu (Note đồng bộ đội, Log), hiện hàng nút **"Thử ngay"** với câu hỏi mẫu cho khách tham quan.
+- **Chế độ đầy đủ:** mở `http://localhost:9090/?full=1` (trình duyệt sẽ nhớ). Quay lại chế độ demo bằng `?full=0`.
+
+## 🔒 Bảo mật & cấu hình
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `SEAPP_ALLOW_REMOTE_ADMIN` | (tắt) | Đặt `1` để cho phép xóa video / reset database từ máy khác trong mạng LAN. Mặc định chỉ máy chạy server được làm. |
+| `SEAPP_CORS_ORIGINS` | (rỗng) | Danh sách origin được gọi API từ trang khác, phân tách bằng dấu phẩy. Giao diện chạy cùng địa chỉ server nên không cần đặt. |
+| `SEAPP_MAX_UPLOAD_MB` | `2048` | Dung lượng tối đa của một video tải lên. |
+
+- `video_id` chỉ gồm chữ, số, `_`, `-`, `.`; tên file tải lên được làm sạch tự động. Upload trùng tên sẽ tự thêm hậu tố `_2`, `_3`... thay vì ghi đè.
+- Mỗi lần chỉ xử lý một video; video tải lên sau sẽ chờ trong hàng đợi.
+
+## 🧪 Kiểm thử
+```powershell
+python -m pytest -q
+python scripts\seapp_doctor.py
+```

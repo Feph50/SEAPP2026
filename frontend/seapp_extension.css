@@ -1,0 +1,919 @@
+/* ==============================================================================
+   SEAPP 2026 UI/UX Extension Stylesheet
+   Style: Academic Engineering / Paper & Ink with Lighter Royal Blue
+   ============================================================================== */
+
+:root {
+  --seapp-primary: var(--brand, #2563eb);
+  --seapp-primary-hover: var(--brand-deep, #1d4ed8);
+  --seapp-success: #10b981;
+  --seapp-warning: #f59e0b;
+  --seapp-danger: #ef4444;
+  --seapp-bg-modal: #ffffff;
+  --seapp-bg-card: #f8fafc;
+  --seapp-border: var(--line, #e2e8f0);
+}
+
+/* Upload Action Button in Topbar - Sleek Modern Command Button */
+.upload-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #0f172a;
+  color: #f8fafc !important;
+  border: 1px solid #1e293b;
+  padding: 5px 13px;
+  border-radius: var(--r-ui, 6px);
+  font-family: var(--f-body);
+  font-weight: 500;
+  font-size: 12px;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transition: all var(--dur-1, 0.16s) var(--ease, ease);
+}
+
+.upload-nav-btn svg {
+  color: #94a3b8;
+  transition: color var(--dur-1, 0.16s) ease;
+}
+
+.upload-nav-btn:hover {
+  background: #1e293b;
+  border-color: #334155;
+  color: #ffffff !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+  transform: translateY(-1px);
+}
+
+.upload-nav-btn:hover svg {
+  color: #38bdf8;
+}
+
+.upload-nav-btn:active {
+  transform: translateY(0);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Milvus Status Pill */
+.milvus-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  background: #ffffff;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--r-ui, 6px);
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  color: var(--text-2, #475569);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: all var(--dur-1, 0.16s) var(--ease, ease);
+}
+
+.milvus-status-pill:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.milvus-status-pill.offline {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.status-indicator-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.15);
+  animation: pulse-dot 2.4s infinite;
+  flex-shrink: 0;
+}
+
+.milvus-status-pill.offline .status-indicator-dot {
+  background: #dc2626;
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.15); }
+}
+
+/* Upload & Ingestion Modal */
+.seapp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 24, 58, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  transition: all 0.24s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.seapp-modal-backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.seapp-modal-card {
+  width: min(780px, 94vw);
+  max-width: 780px;
+  background: #ffffff;
+  border: 1px solid var(--line, #d2dcec);
+  border-radius: var(--r-media, 10px);
+  box-shadow: 0 16px 40px rgba(18, 24, 58, 0.15);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  transform: scale(0.96) translateY(8px);
+  transition: transform 0.24s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.seapp-modal-backdrop.is-open .seapp-modal-card {
+  transform: scale(1) translateY(0);
+}
+
+.seapp-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line, #d2dcec);
+  background: var(--paper, #f2f6fc);
+}
+
+.seapp-modal-head h3 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text, #161b33);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seapp-modal-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-2, #5a6280);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--r-ui, 6px);
+  line-height: 1;
+  transition: color 0.15s;
+}
+
+.seapp-modal-close-btn:hover {
+  color: var(--text, #161b33);
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.seapp-modal-body {
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #ffffff;
+}
+
+/* Drag & Drop Zone */
+.seapp-dropzone {
+  border: 2px dashed #bfdbfe;
+  border-radius: var(--r-media, 10px);
+  padding: 28px 16px;
+  text-align: center;
+  background: rgba(37, 99, 235, 0.02);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.seapp-dropzone:hover,
+.seapp-dropzone.dragover {
+  border-color: var(--brand, #2563eb);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.seapp-dropzone-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px;
+  color: var(--brand, #2563eb);
+}
+
+.seapp-dropzone-text {
+  font-family: var(--f-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, #161b33);
+}
+
+.seapp-dropzone-sub {
+  font-size: 12px;
+  color: var(--text-2, #5a6280);
+  margin-top: 4px;
+}
+
+/* Form Controls */
+.seapp-form-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.seapp-form-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.seapp-form-group label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #161b33);
+}
+
+.seapp-input, .seapp-select {
+  background: var(--paper, #f2f6fc);
+  border: 1px solid var(--line, #d2dcec);
+  color: var(--text, #161b33);
+  padding: 7px 10px;
+  border-radius: var(--r-ui, 6px);
+  font-family: var(--f-body);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.seapp-input:focus, .seapp-select:focus {
+  background: #ffffff;
+  border-color: var(--brand, #2563eb);
+  outline: 2px solid rgba(37, 99, 235, 0.2);
+}
+
+.seapp-btn-submit {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--brand, #2563eb);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--r-ui, 6px);
+  font-family: var(--f-body);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: all 0.2s ease;
+  margin-top: 6px;
+}
+
+.seapp-btn-submit:hover:not(:disabled) {
+  background: var(--brand-deep, #1d4ed8);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.seapp-btn-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Real-Time Stepper Progress */
+.seapp-progress-panel {
+  background: var(--paper, #f2f6fc);
+  border: 1px solid var(--line, #d2dcec);
+  border-radius: var(--r-media, 10px);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seapp-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #161b33);
+}
+
+.seapp-progress-bar-bg {
+  width: 100%;
+  height: 6px;
+  background: var(--line, #d2dcec);
+  border-radius: var(--r-pill, 999px);
+  overflow: hidden;
+}
+
+.seapp-progress-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--brand, #2563eb);
+  border-radius: var(--r-pill, 999px);
+  transition: width 0.3s ease;
+}
+
+.seapp-stepper-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.seapp-step-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2, #5a6280);
+}
+
+.seapp-step-item.active {
+  color: var(--brand, #2563eb);
+  font-weight: 600;
+}
+
+.seapp-step-item.done {
+  color: #16a34a;
+}
+
+.seapp-step-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--line, #d2dcec);
+  color: var(--text-2, #5a6280);
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.seapp-step-item.active .seapp-step-icon {
+  background: var(--brand, #2563eb);
+  color: #ffffff;
+  animation: pulse-step 1.5s infinite;
+}
+
+.seapp-step-item.done .seapp-step-icon {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+@keyframes pulse-step {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+}
+
+/* Video Moments Timeline Markers */
+.seapp-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--brand, #2563eb);
+  cursor: pointer;
+  z-index: 10;
+  transition: transform 0.15s;
+}
+
+.seapp-marker:hover {
+  transform: scaleX(2.5);
+  background: var(--accent, #e0365e);
+}
+
+/* =========================================================================
+   SEAPP 2026: Video Management & Data Lifecycle Hub Styles
+   ========================================================================= */
+
+/* Tab Navigation */
+.seapp-tabs-nav {
+  display: flex;
+  background: var(--paper, #f8fafc);
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  padding: 0 16px;
+  gap: 6px;
+}
+
+.seapp-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2, #64748b);
+  font-family: var(--f-display, var(--f-sans, sans-serif));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.seapp-tab-btn:hover {
+  color: var(--brand, #2563eb);
+}
+
+.seapp-tab-btn.active {
+  color: var(--brand, #2563eb);
+  border-bottom-color: var(--brand, #2563eb);
+}
+
+.seapp-badge-counter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--brand, #2563eb);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Tab Views */
+.seapp-tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.seapp-tab-content[hidden] {
+  display: none !important;
+}
+
+/* Management Toolbar */
+.seapp-manage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+}
+
+.seapp-manage-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.seapp-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.seapp-status-badge svg {
+  flex-shrink: 0;
+}
+
+.seapp-status-badge.system {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.seapp-status-badge.custom {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.seapp-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.seapp-manage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seapp-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #f8fafc;
+  color: var(--text, #1e293b);
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.seapp-btn-secondary:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.seapp-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.seapp-btn-danger:hover {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #b91c1c;
+}
+
+/* Videos Table */
+.seapp-videos-table-wrap {
+  max-height: 48vh;
+  overflow-y: auto;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.seapp-videos-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.seapp-videos-table thead {
+  background: #f8fafc;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.seapp-videos-table th {
+  padding: 9px 12px;
+  color: #475569;
+  font-weight: 600;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+}
+
+.seapp-videos-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line, #f1f5f9);
+  color: var(--text, #1e293b);
+  vertical-align: middle;
+}
+
+.seapp-videos-table tr:hover td {
+  background: #f8fafc;
+}
+
+.seapp-vid-chip {
+  font-family: var(--f-mono, monospace);
+  font-weight: 700;
+  color: var(--brand, #2563eb);
+  background: #eff6ff;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #bfdbfe;
+  display: inline-block;
+}
+
+.seapp-btn-delete-vid {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.seapp-btn-delete-vid:hover {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.25);
+}
+
+.seapp-empty-state {
+  padding: 42px 20px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.seapp-empty-state-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 12px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.seapp-empty-state-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+@keyframes seapp-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.seapp-spin {
+  animation: seapp-spin 1s linear infinite;
+}
+
+/* Confirmation Modal Overlay */
+.seapp-confirm-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 20px;
+  border-radius: var(--r-media, 10px);
+}
+
+.seapp-confirm-overlay[hidden] {
+  display: none !important;
+}
+
+.seapp-confirm-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.08);
+  padding: 20px 24px;
+  max-width: 460px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: seappConfirmPop 0.18s ease-out;
+}
+
+@keyframes seappConfirmPop {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.seapp-confirm-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #dc2626;
+  margin-bottom: 2px;
+}
+
+.seapp-confirm-card h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.seapp-confirm-card p {
+  margin: 0;
+  font-size: 13.5px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.seapp-confirm-scope {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #991b1b;
+}
+
+.seapp-confirm-scope strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.seapp-confirm-scope ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.seapp-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* ==============================================================================
+   SEAPP 2026 Sleek Toast Notifications (Replaces ugly browser alert dialogs)
+   ============================================================================== */
+.seapp-toast-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 100000;
+  pointer-events: none;
+}
+
+.seapp-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #1e293b;
+  border-radius: var(--r-ui, 8px);
+  font-family: var(--f-body, -apple-system, sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.35), 0 8px 10px -6px rgba(0, 0, 0, 0.2);
+  transform: translateY(12px) scale(0.96);
+  opacity: 0;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+  user-select: none;
+  max-width: 380px;
+}
+
+.seapp-toast.is-visible {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.seapp-toast.is-leaving {
+  transform: translateY(8px) scale(0.95);
+  opacity: 0;
+}
+
+.seapp-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.seapp-toast-msg {
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.seapp-toast.success .seapp-toast-icon svg {
+  stroke: #10b981;
+}
+
+.seapp-toast.error .seapp-toast-icon svg {
+  stroke: #ef4444;
+}
+
+.seapp-toast.warning .seapp-toast-icon svg {
+  stroke: #f59e0b;
+}
+
+.seapp-toast.info .seapp-toast-icon svg {
+  stroke: #38bdf8;
+}
+
+
+/* ==========================================================================
+   Demo mode (exhibition): hide competition-only tools, show sample queries
+   ========================================================================== */
+body.seapp-demo-mode #quickNoteBtn,
+body.seapp-demo-mode #logOpenBtn,
+body.seapp-demo-mode #quickNoteModal {
+  display: none !important;
+}
+
+.seapp-demo-samples {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  background: var(--sheet, #fff);
+}
+
+.seapp-demo-samples-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #64748b);
+}
+
+.seapp-demo-samples-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.seapp-demo-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line, #d2dcec);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.seapp-demo-chip:hover,
+.seapp-demo-chip:focus-visible {
+  border-color: var(--brand, #2563eb);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.seapp-demo-chip.is-ocr { border-left: 3px solid #f59e0b; }
+.seapp-demo-chip.is-asr { border-left: 3px solid #10b981; }
+.seapp-demo-chip.is-text { border-left: 3px solid var(--brand, #2563eb); }

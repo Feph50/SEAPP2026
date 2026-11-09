@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+import torch
+
+
+@dataclass
+class AppConfig:
+    # Project paths
+    project_root: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent)
+    storage_dir: Path = field(init=False)
+    videos_dir: Path = field(init=False)
+    keyframes_dir: Path = field(init=False)
+    audio_dir: Path = field(init=False)
+    frontend_dir: Path = field(init=False)
+    artifacts_dir: Path = field(init=False)
+    group_l_artifacts_dir: Path = field(init=False)
+    hls_dir: Path = field(init=False)
+
+    # Milvus settings
+    milvus_host: str = "127.0.0.1"
+    milvus_port: int = 19530
+    milvus_collection: str = "seapp_video_moments"
+    milvus_index_type: str = "HNSW"  # or IVF_FLAT
+    milvus_metric_type: str = "COSINE"  # or IP
+
+    # MetaCLIP-2 settings
+    metaclip_model_id: str = "facebook/metaclip-2-worldwide-b16-384"
+    embedding_dim: int = 512
+    metaclip_image_size: int = 384
+    metaclip_batch_size: int = 32
+
+    # PP-OCRv6 settings (Safetensors / Transformers)
+    ocr_det_model_id: str = "PaddlePaddle/PP-OCRv6_medium_det_safetensors"
+    ocr_rec_model_id: str = "PaddlePaddle/PP-OCRv6_medium_rec_safetensors"
+    ocr_det_batch_size: int = 4
+    ocr_rec_batch_size: int = 32
+
+    # ChunkFormer ASR settings
+    asr_vi_model_id: str = "khanhld/chunkformer-ctc-large-vie"
+    asr_en_model_id: str = "khanhld/chunkformer-large-en-libri-960h"
+    default_asr_lang: str = "vi"
+
+    # Hardware & Performance
+    device: str = "cuda" if torch.cuda.is_available() else "cpu"
+    gpu_dtype: str = "float16" if torch.cuda.is_available() else "float32"
+    keyframe_save_workers: int = 1  # 1 background thread for lightweight, zero-lag async JPEG disk writes
+
+    # Server settings
+    server_host: str = "0.0.0.0"
+    server_port: int = 9090
+
+    def __post_init__(self):
+        self.storage_dir = self.project_root / "storage"
+        self.videos_dir = self.storage_dir / "videos"
+        self.keyframes_dir = self.storage_dir / "keyframes"
+        self.audio_dir = self.storage_dir / "audio"
+        self.artifacts_dir = self.storage_dir / "artifacts"
+        self.group_l_artifacts_dir = self.artifacts_dir / "group_l"
+        self.hls_dir = self.storage_dir / "hls"
+        self.frontend_dir = self.project_root / "frontend"
+
+        # Ensure storage subdirectories exist
+        for directory in [self.videos_dir, self.keyframes_dir, self.audio_dir, self.artifacts_dir, self.hls_dir]:
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+# Global singleton configuration instance
+CONFIG = AppConfig()

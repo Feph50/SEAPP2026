@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, List, Optional, Tuple, Union
+import numpy as np
+
+from .config import CONFIG, AppConfig
+from .milvus_manager import MilvusManager
+from .embedder import MetaClipEmbedder
+
+logger = logging.getLogger("SearchService")
+
+
+def format_timestamp(ms: int) -> str:
+    """Formats millisecond integer to HH:MM:SS or MM:SS."""
+    seconds = max(0, ms // 1000)
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    if hours > 0:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def normalize_scores(items: List[Dict[str, Any]], score_key: str = "score") -> List[Dict[str, Any]]:
+    """Normalizes scores to range [0, 1]. Clamps cosine similarity cleanly."""
+    if not items:
+        return items
+    for item in items:
+        s = float(item[score_key])
+        item["norm_score"] = max(0.0, min(1.0, s))
+    return items
+
+
+class SearchService:
+    """Multimodal search service: weighted harmonic fusion of visual and OCR scores plus a weighted ASR term."""
+
+    def __init__(
+        self,
+        config: AppConfig = CONFIG,
+        milvus_manager: Optional[MilvusManager] = None,
+        embedder: Optional[MetaClipEmbedder] = None,
+    ):
+        self.config = config
+        self.milvus = milvus_manager or MilvusManager(config)
+        self.embedder = embedder or MetaClipEmbedder(config)
+
+    def execute_search(
+        self,
+        query: str = "",
+        ocr_query: str = "",
+        asr_query: str = "",
+        video_id: Optional[str] = None,
+        metaclip_weight: float = 0.6,
+        ocr_weight: float = 0.2,
+        asr_weight: float = 0.2,
+        top_k: int = 60,
+        return_timings: bool = False,
+    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], Dict[str, float]]]:
+        """
+        Executes multimodal search across Visual (MetaCLIP-2), Scene Text (OCR), and Speech (ASR).
+        Accurately measures detailed wall-clock execution time for each major stage.
+        """
+        t0_total = time.perf_counter()
+
+        # Normalize weights
+        weight_sum = metaclip_weight + ocr_weight + asr_weight
+        if weight_sum <= 0:
+            metaclip_weight, ocr_weight, asr_weight = 1.0, 0.0, 0.0
+        else:
+            metaclip_weight /= weight_sum
+            ocr_weight /= weight_sum
+            asr_weight /= weight_sum
+
+        results_by_keyframe: Dict[str, Dict[str, Any]] = {}
+
+        # 1. Visual Semantic Search via MetaCLIP-2
+        visual_hits = []
+        t_embed = 0.0
+        t_vec = 0.0
+        if query.strip() and metaclip_weight > 0:
+            t0_embed = time.perf_counter()
+            query_vec = self.embedder.encode_text(query.strip())
+            t_embed = (time.perf_counter() - t0_embed) * 1000.0
+
+            t0_vec = time.perf_counter()
+            raw_visual = self.milvus.search_vector(query_vec, top_k=top_k * 2, video_id=video_id)
+            visual_hits = normalize_scores(raw_visual, "score")
+            for hit in visual_hits:
+                kid = hit["keyframe_id"]
+                results_by_keyframe[kid] = {
+                    **hit,
+                    "visual_score": hit["norm_score"],
+                    "ocr_score": 0.0,
+                    "asr_score": 0.0,
+                    "match_type": "semantic",
+                }
+            t_vec = (time.perf_counter() - t0_vec) * 1000.0
+
+        # 2 & 3. OCR Text Search & ASR Speech Search
+        t0_text = time.perf_counter()
+        target_ocr_kw = (ocr_query or (query if ocr_weight > 0 and not metaclip_weight else "")).strip()
+        if target_ocr_kw and ocr_weight > 0:
+            raw_ocr = self.milvus.search_text("ocr_text", target_ocr_kw, limit=top_k * 2, video_id=video_id)
+            for hit in raw_ocr:
+                kid = hit["keyframe_id"]
+                hit["score"] = 1.0  # Exact match score
+                if kid in results_by_keyframe:
+                    results_by_keyframe[kid]["ocr_score"] = 1.0
+                    results_by_keyframe[kid]["match_type"] = "hybrid"
+                else:
+                    results_by_keyframe[kid] = {
+                        **hit,
+                        "visual_score": 0.0,
+                        "ocr_score": 1.0,
+                        "asr_score": 0.0,
+                        "match_type": "ocr",
+                    }
+
+        target_asr_kw = (asr_query or (query if asr_weight > 0 and not metaclip_weight else "")).strip()
+        if target_asr_kw and asr_weight > 0:
+            raw_asr = self.milvus.search_text("asr_text", target_asr_kw, limit=top_k * 2, video_id=video_id)
+            for hit in raw_asr:
+                kid = hit["keyframe_id"]
+                if kid in results_by_keyframe:
+                    results_by_keyframe[kid]["asr_score"] = 1.0
+                    results_by_keyframe[kid]["match_type"] = "hybrid"
+                else:
+                    results_by_keyframe[kid] = {
+                        **hit,
+                        "visual_score": 0.0,
+                        "ocr_score": 0.0,
+                        "asr_score": 1.0,
+                        "match_type": "asr",
+                    }
+        t_text = (time.perf_counter() - t0_text) * 1000.0
+
+        # 4. Multimodal Fusion (Harmonic for Visual + OCR, linear combination for ASR)
+        t0_fuse = time.perf_counter()
+        final_list = []
+        eps = 1e-6
+        for kid, item in results_by_keyframe.items():
+            v_score = item["visual_score"]
+            o_score = item["ocr_score"]
+            a_score = item["asr_score"]
+
+            if v_score > 0 and o_score > 0:
+                denom = (metaclip_weight / (v_score + eps)) + (ocr_weight / (o_score + eps))
+                vo_score = (metaclip_weight + ocr_weight) / max(eps, denom)
+            elif v_score > 0:
+                vo_score = v_score * metaclip_weight
+            elif o_score > 0:
+                vo_score = o_score * ocr_weight
+            else:
+                vo_score = 0.0
+
+            total_score = vo_score + asr_weight * a_score
+            item["final_score"] = round(total_score, 4)
+            item["score"] = item["final_score"]
+            item["timestamp_formatted"] = format_timestamp(item.get("timestamp_ms", 0))
+            final_list.append(item)
+
+        # Sort descending by final score
+        final_list.sort(key=lambda x: x["final_score"], reverse=True)
+        t_fuse = (time.perf_counter() - t0_fuse) * 1000.0
+        t_total = (time.perf_counter() - t0_total) * 1000.0
+
+        timings = {
+            "text_embedding_ms": round(t_embed, 2),
+            "milvus_search_ms": round(t_vec, 2),
+            "text_search_ms": round(t_text, 2),
+            "fusion_ranking_ms": round(t_fuse, 2),
+            "total_ms": round(t_total, 2),
+        }
+
+        if return_timings:
+            return final_list[:top_k], timings
+        return final_list[:top_k]
