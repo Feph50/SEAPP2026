@@ -28,6 +28,7 @@ from .ingestion_pipeline import VideoIngestionPipeline
 from .search_service import SearchService
 from .metrics import get_prometheus_payload, record_search_metrics
 from .lecture import asr_db_path, build_chapters, load_asr_segments, strip_normalized
+from .share import ClipError, ClipService, PhoneUploadError, PhoneUploadSessions, lan_base_url, qr_svg
 from .security import (
     escape_milvus_str,
     is_valid_video_id,
@@ -270,6 +271,10 @@ class AppServer:
             text_embedder=self.text_embedder,
         )
 
+        # Booth sharing: clips around results and QR uploads from phones on the same Wi-Fi.
+        self.clips = ClipService(config.videos_dir, config.storage_dir / "clips")
+        self.phone_uploads = PhoneUploadSessions()
+
         # Dynamic LRU In-Memory Cache for Keyframe Timelines (thread-safe, elastic)
         self.frame_cache = LRUFrameCache(max_size=300)
         self._load_frame_cache()
@@ -446,6 +451,125 @@ class AppServer:
 
             return playlist_path
 
+    def accept_upload(
+        self,
+        background_tasks: BackgroundTasks,
+        file: UploadFile,
+        video_id: Optional[str],
+        asr_lang: str,
+        max_bytes: Optional[int] = None,
+        on_job=None,
+    ) -> Dict[str, Any]:
+        """Streams an uploaded video to disk and queues ingestion; shared by PC and phone uploads."""
+        filename = file.filename or "uploaded_video.mp4"
+        if Path(filename).suffix.lower() not in ALLOWED_UPLOAD_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="Định dạng hỗ trợ: .mp4, .mov, .mkv, .webm")
+        base_id = sanitize_video_id(video_id or Path(filename).stem)
+        if not base_id:
+            raise HTTPException(status_code=400, detail="Invalid video_id or file name")
+        # Never overwrite or duplicate an existing video: pick a free id (name, name_2, name_3, ...).
+        vid_id = self._reserve_video_id(base_id)
+        save_path = self.config.videos_dir / f"{vid_id}.mp4"
+        raw_path = self.config.videos_dir / f"{vid_id}_temp_raw.mp4"
+
+        # Stream the upload to disk in chunks instead of loading the whole file into RAM.
+        logger.info("Saving uploaded video %s to %s ...", vid_id, save_path)
+        max_bytes = max_bytes or max_upload_bytes()
+        written = 0
+        try:
+            with open(raw_path, "wb") as buffer:
+                while True:
+                    chunk = file.file.read(UPLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Video vượt quá giới hạn {max_bytes // (1024 * 1024)} MB",
+                        )
+                    buffer.write(chunk)
+            if written == 0:
+                raise HTTPException(status_code=400, detail="File rỗng")
+        except BaseException:
+            raw_path.unlink(missing_ok=True)
+            self._release_video_id(vid_id)
+            raise
+
+        # Automatically optimize MP4 with faststart (place moov atom at beginning for instant zero-lag streaming)
+        try:
+            import subprocess
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(raw_path), "-c", "copy", "-movflags", "+faststart", str(save_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True
+            )
+            if raw_path.exists():
+                raw_path.unlink()
+            logger.info("Applied faststart streaming optimization to uploaded video %s", vid_id)
+        except Exception as e:
+            logger.warning("FFmpeg faststart failed on upload for %s (%s), fallback to raw file", vid_id, e)
+            if raw_path.exists():
+                if save_path.exists():
+                    save_path.unlink()
+                raw_path.replace(save_path)
+
+        job_id = self.job_manager.create_job(vid_id)
+
+        def run_background_pipeline(j_id: str, v_path: Path, v_id: str, lang: str):
+            try:
+                def on_progress(step, total, msg, pct, searchable=None, **_info):
+                    self.job_manager.update_job(j_id, step, total, msg, pct, searchable=searchable)
+                    if searchable:
+                        # Visual rows are in Milvus: drop stale frame/chapter caches for this id.
+                        self.frame_cache.evict(v_id)
+                        self.forget_video_caches(v_id)
+
+                # One ingestion at a time: parallel jobs would fight over GPU memory.
+                if not self._ingest_lock.acquire(blocking=False):
+                    self.job_manager.update_job(j_id, 0, 5, "Đang chờ video trước xử lý xong...", 0)
+                    self._ingest_lock.acquire()
+                try:
+                    res = self.pipeline.process_video(v_path, v_id, asr_lang=lang, progress_callback=on_progress)
+                finally:
+                    self._ingest_lock.release()
+                    self.forget_video_caches(v_id)
+                # Automatically slice HLS stream in background so newly uploaded video is 100% ready
+                try:
+                    self.ensure_hls_stream(v_id)
+                    logger.info("Pre-generated HLS stream for newly ingested video %s", v_id)
+                except Exception as hls_err:
+                    logger.warning("Background HLS generation failed for %s (will cut on-demand when viewed): %s", v_id, hls_err)
+
+                # Pre-load into in-memory RAM timeline cache for immediate <0.1ms playback retrieval
+                if res and "keyframes" in res:
+                    frames = []
+                    for kf in res["keyframes"]:
+                        frames.append({
+                            "keyframe_id": kf["keyframe_id"],
+                            "video_id": v_id,
+                            "frame_id": str(kf["frame_idx"] + 1),
+                            "shot_id": str(kf.get("shot_id")) if kf.get("shot_id") is not None else None,
+                            "timestamp_ms": int(kf["timestamp_ms"]),
+                            "timestamp_seconds": round(int(kf["timestamp_ms"]) / 1000.0, 3),
+                            "is_current": False,
+                        })
+                    frames.sort(key=lambda x: x["timestamp_ms"])
+                    self.frame_cache.put(v_id, frames)
+                    logger.info("Pre-loaded %d frames for new video %s into LRU cache", len(frames), v_id)
+            except Exception as exc:
+                logger.error("Ingestion failed for %s: %s", v_id, exc, exc_info=True)
+                self.job_manager.fail_job(j_id, str(exc))
+            finally:
+                self._release_video_id(v_id)
+
+        background_tasks.add_task(run_background_pipeline, job_id, save_path, vid_id, asr_lang)
+        if on_job is not None:
+            on_job(job_id, vid_id)
+        return {"status": "accepted", "job_id": job_id, "video_id": vid_id}
+
+
     def _configure_middlewares(self):
         self.app.add_middleware(
             CORSMiddleware,
@@ -574,111 +698,77 @@ class AppServer:
             video_id: Optional[str] = Form(None),
             asr_lang: str = Form("vi"),
         ):
-            filename = file.filename or "uploaded_video.mp4"
-            if Path(filename).suffix.lower() not in ALLOWED_UPLOAD_EXTENSIONS:
-                raise HTTPException(status_code=400, detail="Định dạng hỗ trợ: .mp4, .mov, .mkv, .webm")
-            base_id = sanitize_video_id(video_id or Path(filename).stem)
-            if not base_id:
-                raise HTTPException(status_code=400, detail="Invalid video_id or file name")
-            # Never overwrite or duplicate an existing video: pick a free id (name, name_2, name_3, ...).
-            vid_id = self._reserve_video_id(base_id)
-            save_path = self.config.videos_dir / f"{vid_id}.mp4"
-            raw_path = self.config.videos_dir / f"{vid_id}_temp_raw.mp4"
+            return self.accept_upload(background_tasks, file, video_id, asr_lang)
 
-            # Stream the upload to disk in chunks instead of loading the whole file into RAM.
-            logger.info("Saving uploaded video %s to %s ...", vid_id, save_path)
-            max_bytes = max_upload_bytes()
-            written = 0
+        # ---------------- Clips: cut and download a part of a video ----------------
+        @self.app.post("/api/clips")
+        def create_clip(req: Dict[str, Any]):
+            vid = require_video_id(str(req.get("video_id") or ""))
             try:
-                with open(raw_path, "wb") as buffer:
-                    while True:
-                        chunk = file.file.read(UPLOAD_CHUNK_BYTES)
-                        if not chunk:
-                            break
-                        written += len(chunk)
-                        if written > max_bytes:
-                            raise HTTPException(
-                                status_code=413,
-                                detail=f"Video vượt quá giới hạn {max_bytes // (1024 * 1024)} MB",
-                            )
-                        buffer.write(chunk)
-                if written == 0:
-                    raise HTTPException(status_code=400, detail="File rỗng")
-            except BaseException:
-                raw_path.unlink(missing_ok=True)
-                self._release_video_id(vid_id)
-                raise
+                start_ms, end_ms = int(req.get("start_ms")), int(req.get("end_ms"))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="start_ms và end_ms phải là số")
+            try:
+                info = self.clips.create(vid, start_ms, end_ms)
+            except ClipError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            except FileNotFoundError:
+                raise HTTPException(status_code=404, detail="Không tìm thấy file video")
+            except Exception as exc:
+                logger.error("Clip failed for %s: %s", vid, exc)
+                raise HTTPException(status_code=500, detail="Không cắt được clip")
+            path = f"/api/clips/{info['clip_id']}"
+            phone_url = f"{lan_base_url(self.config.server_port)}{path}"
+            return {**info, "download_url": path, "phone_url": phone_url, "qr_svg": qr_svg(phone_url)}
 
-            # Automatically optimize MP4 with faststart (place moov atom at beginning for instant zero-lag streaming)
+        @self.app.get("/api/clips/{clip_id}")
+        def download_clip(clip_id: str):
+            meta = self.clips.get(clip_id)
+            if not meta:
+                raise HTTPException(status_code=404, detail="Clip đã hết hạn hoặc không tồn tại")
+            return FileResponse(meta["path"], media_type="video/mp4", filename=meta["filename"])
+
+        # ---------------- Phone upload over QR (same Wi-Fi) ----------------
+        @self.app.post("/api/phone-upload/session")
+        def create_phone_session(request: Request):
+            require_local_admin(request)  # only the booth PC can hand out upload QR codes
+            session = self.phone_uploads.create()
+            url = f"{lan_base_url(self.config.server_port)}/mobile_upload.html?t={session['token']}"
+            return {**session, "url": url, "qr_svg": qr_svg(url)}
+
+        @self.app.delete("/api/phone-upload/{token}")
+        def revoke_phone_session(token: str, request: Request):
+            require_local_admin(request)
+            self.phone_uploads.revoke(token)
+            return {"status": "ok"}
+
+        @self.app.get("/api/phone-upload/{token}")
+        def phone_session_status(token: str):
             try:
-                import subprocess
-                subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(raw_path), "-c", "copy", "-movflags", "+faststart", str(save_path)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True
+                return self.phone_uploads.status(token)
+            except PhoneUploadError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.detail)
+
+        @self.app.post("/api/phone-upload/{token}")
+        def phone_upload(
+            token: str,
+            background_tasks: BackgroundTasks,
+            file: UploadFile = File(...),
+            asr_lang: str = Form("vi"),
+        ):
+            try:
+                self.phone_uploads.reserve(token)
+            except PhoneUploadError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.detail)
+            try:
+                return self.accept_upload(
+                    background_tasks, file, None, asr_lang if asr_lang in ("vi", "en") else "vi",
+                    max_bytes=self.phone_uploads.max_bytes,
+                    on_job=lambda job_id, vid: self.phone_uploads.record_job(token, job_id, vid),
                 )
-                if raw_path.exists():
-                    raw_path.unlink()
-                logger.info("Applied faststart streaming optimization to uploaded video %s", vid_id)
-            except Exception as e:
-                logger.warning("FFmpeg faststart failed on upload for %s (%s), fallback to raw file", vid_id, e)
-                if raw_path.exists():
-                    if save_path.exists():
-                        save_path.unlink()
-                    raw_path.replace(save_path)
-
-            job_id = self.job_manager.create_job(vid_id)
-
-            def run_background_pipeline(j_id: str, v_path: Path, v_id: str, lang: str):
-                try:
-                    def on_progress(step, total, msg, pct, searchable=None, **_info):
-                        self.job_manager.update_job(j_id, step, total, msg, pct, searchable=searchable)
-                        if searchable:
-                            # Visual rows are in Milvus: drop stale frame/chapter caches for this id.
-                            self.frame_cache.evict(v_id)
-                            self.forget_video_caches(v_id)
-
-                    # One ingestion at a time: parallel jobs would fight over GPU memory.
-                    if not self._ingest_lock.acquire(blocking=False):
-                        self.job_manager.update_job(j_id, 0, 5, "Đang chờ video trước xử lý xong...", 0)
-                        self._ingest_lock.acquire()
-                    try:
-                        res = self.pipeline.process_video(v_path, v_id, asr_lang=lang, progress_callback=on_progress)
-                    finally:
-                        self._ingest_lock.release()
-                        self.forget_video_caches(v_id)
-                    # Automatically slice HLS stream in background so newly uploaded video is 100% ready
-                    try:
-                        self.ensure_hls_stream(v_id)
-                        logger.info("Pre-generated HLS stream for newly ingested video %s", v_id)
-                    except Exception as hls_err:
-                        logger.warning("Background HLS generation failed for %s (will cut on-demand when viewed): %s", v_id, hls_err)
-
-                    # Pre-load into in-memory RAM timeline cache for immediate <0.1ms playback retrieval
-                    if res and "keyframes" in res:
-                        frames = []
-                        for kf in res["keyframes"]:
-                            frames.append({
-                                "keyframe_id": kf["keyframe_id"],
-                                "video_id": v_id,
-                                "frame_id": str(kf["frame_idx"] + 1),
-                                "shot_id": str(kf.get("shot_id")) if kf.get("shot_id") is not None else None,
-                                "timestamp_ms": int(kf["timestamp_ms"]),
-                                "timestamp_seconds": round(int(kf["timestamp_ms"]) / 1000.0, 3),
-                                "is_current": False,
-                            })
-                        frames.sort(key=lambda x: x["timestamp_ms"])
-                        self.frame_cache.put(v_id, frames)
-                        logger.info("Pre-loaded %d frames for new video %s into LRU cache", len(frames), v_id)
-                except Exception as exc:
-                    logger.error("Ingestion failed for %s: %s", v_id, exc, exc_info=True)
-                    self.job_manager.fail_job(j_id, str(exc))
-                finally:
-                    self._release_video_id(v_id)
-
-            background_tasks.add_task(run_background_pipeline, job_id, save_path, vid_id, asr_lang)
-            return {"status": "accepted", "job_id": job_id, "video_id": vid_id}
+            except BaseException:
+                self.phone_uploads.release(token)
+                raise
 
         @self.app.get("/api/progress/{job_id}")
         def get_progress(job_id: str):

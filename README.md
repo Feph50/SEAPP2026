@@ -132,9 +132,18 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 | `SEAPP_TEXT_MIN_SIM` | `0.82` | Ngưỡng độ giống tối thiểu (cosine) để coi là liên quan. |
 | `SEAPP_ASR_PARALLEL` | `auto` | Chạy ASR song song với OCR. `auto`: chỉ bật khi GPU có từ 8 GB VRAM (hoặc chạy CPU); `1` bật, `0` tắt. |
 | `SEAPP_OCR_REUSE_SIMILARITY` | `0.97` | Keyframe giống khung đã OCR trước đó từ ngưỡng này (cosine MetaCLIP) sẽ dùng lại chữ, không OCR lại. `1.0` để tắt. |
+| `SEAPP_PUBLIC_URL` | (tự dò IP LAN) | Địa chỉ điện thoại dùng để mở link trong mã QR, ví dụ `http://192.168.1.5:9090`. Đặt khi máy có nhiều card mạng và IP tự dò bị sai. |
+| `SEAPP_MAX_CLIP_SECONDS` | `180` | Độ dài tối đa của một đoạn clip cắt ra. |
+| `SEAPP_PHONE_UPLOAD_MB` / `SEAPP_PHONE_UPLOAD_MAX` / `SEAPP_PHONE_UPLOAD_TTL_MIN` | `500` / `3` / `30` | Giới hạn của mỗi mã QR upload: dung lượng mỗi video, số video, số phút hiệu lực. |
 
 - `video_id` chỉ gồm chữ, số, `_`, `-`, `.`; tên file tải lên được làm sạch tự động. Upload trùng tên sẽ tự thêm hậu tố `_2`, `_3`... thay vì ghi đè.
 - Mỗi lần chỉ xử lý một video; video tải lên sau sẽ chờ trong hàng đợi.
+
+## 📱 Cắt clip & quét QR
+
+- **Cắt clip:** trong trình phát video, bấm **Cắt clip**, chọn điểm đầu/cuối (mặc định 30 giây quanh thời điểm đang xem, nút *Lấy hiện tại* để đặt nhanh). **Tải về máy** tải file MP4; **Gửi sang điện thoại** hiện mã QR để quét và tải đoạn clip về điện thoại. Clip được mã hóa lại (H.264/AAC) nên bắt đầu đúng giây đã chọn; đoạn 30 giây 720p cắt mất khoảng 4 giây. Link clip là mã ngẫu nhiên, tự xóa sau 1 giờ.
+- **Upload từ điện thoại:** trong *Quản lý Video → Tải lên*, bấm **Tải lên từ điện thoại (quét QR)**. Khách quét mã, chọn hoặc quay video rồi gửi; tiến trình hiện trên cả điện thoại và máy trình diễn. Chỉ máy chạy server mới tạo được mã QR; mỗi mã mặc định có hiệu lực 30 phút, tối đa 3 video, 500 MB mỗi video, và có thể tắt ngay bằng nút **Tắt mã QR**.
+- Điện thoại phải **dùng chung mạng Wi-Fi** với máy trình diễn. Nếu điện thoại không mở được link, kiểm tra Windows Firewall đã cho phép Python nhận kết nối ở cổng 9090 (mạng Private).
 
 ## 🧪 Kiểm thử
 ```powershell

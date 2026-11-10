@@ -12,6 +12,7 @@
     initMilvusHealthCheck();
     initUploadModal();
     initTimestampSync();
+    initClipTool();
   });
 
   // =========================================================================
@@ -493,6 +494,8 @@
       }
     });
 
+    initPhoneUpload(tabUploadView, modalBackdrop, loadVideosList);
+
     function updateStepperUI(currentStep, percent, message) {
       if (progressBar) progressBar.style.width = `${percent}%`;
       if (progressPercent) progressPercent.textContent = `${percent}%`;
@@ -821,6 +824,349 @@
         }
       }
     });
+  }
+
+  // =========================================================================
+  // Shared helpers for clips and phone upload
+  // =========================================================================
+  function fmtClock(seconds) {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const mm = h ? String(m).padStart(2, '0') : String(m);
+    return `${h ? h + ':' : ''}${mm}:${String(sec).padStart(2, '0')}`;
+  }
+
+  function parseClock(text) {
+    const parts = String(text || '').trim().split(':').map(Number);
+    if (!parts.length || parts.some(n => !Number.isFinite(n) || n < 0)) return NaN;
+    return parts.reduce((acc, n) => acc * 60 + n, 0);
+  }
+
+  async function readError(res, fallback) {
+    try {
+      const data = await res.json();
+      return data.detail || fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  // The QR SVG comes from our own backend (qrcode library), never from user input.
+  function renderQr(container, svg, url) {
+    container.replaceChildren();
+    if (svg) {
+      const holder = document.createElement('div');
+      holder.className = 'seapp-qr-image';
+      holder.innerHTML = svg;
+      container.appendChild(holder);
+    }
+    const link = document.createElement('a');
+    link.className = 'seapp-qr-url';
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = url;
+    container.appendChild(link);
+  }
+
+  // =========================================================================
+  // Clip tool: cut a part of the playing video, download it or send it to a phone by QR.
+  // =========================================================================
+  function initClipTool() {
+    const player = document.getElementById('player');
+    const modal = document.getElementById('videoModal');
+    const toggle = document.getElementById('videoTextToggleBtn');
+    const group = toggle ? toggle.parentElement : null;
+    if (!player || !modal || !group) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'video-popover-control';
+    wrap.innerHTML = `
+      <button id="videoClipBtn" class="video-context-btn" type="button" title="Cắt đoạn video để tải về hoặc gửi sang điện thoại" aria-expanded="false">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>Cắt clip
+      </button>
+      <div id="seappClipPopover" class="video-popover seapp-clip-popover" role="dialog" aria-label="Cắt clip" hidden>
+        <div class="seapp-clip-title">Cắt đoạn video</div>
+        <div class="seapp-clip-row">
+          <label for="seappClipStart">Bắt đầu</label>
+          <input id="seappClipStart" class="seapp-clip-time" type="text" inputmode="numeric" autocomplete="off" />
+          <button type="button" class="seapp-clip-mark" data-mark="start" title="Lấy thời điểm đang phát">Lấy hiện tại</button>
+        </div>
+        <div class="seapp-clip-row">
+          <label for="seappClipEnd">Kết thúc</label>
+          <input id="seappClipEnd" class="seapp-clip-time" type="text" inputmode="numeric" autocomplete="off" />
+          <button type="button" class="seapp-clip-mark" data-mark="end" title="Lấy thời điểm đang phát">Lấy hiện tại</button>
+        </div>
+        <div id="seappClipInfo" class="seapp-clip-info"></div>
+        <div class="seapp-clip-actions">
+          <button id="seappClipDownload" type="button" class="seapp-clip-btn is-primary">Tải về máy</button>
+          <button id="seappClipPhone" type="button" class="seapp-clip-btn">Gửi sang điện thoại</button>
+        </div>
+        <div id="seappClipQr" class="seapp-qr-box" hidden></div>
+      </div>`;
+    group.prepend(wrap);
+
+    const btn = wrap.querySelector('#videoClipBtn');
+    const pop = wrap.querySelector('#seappClipPopover');
+    const startInput = wrap.querySelector('#seappClipStart');
+    const endInput = wrap.querySelector('#seappClipEnd');
+    const info = wrap.querySelector('#seappClipInfo');
+    const downloadBtn = wrap.querySelector('#seappClipDownload');
+    const phoneBtn = wrap.querySelector('#seappClipPhone');
+    const qrBox = wrap.querySelector('#seappClipQr');
+    const MAX_SECONDS = 180;
+    let busy = false;
+
+    function videoId() {
+      try {
+        return (typeof state !== 'undefined' && state.activeVideoItem && state.activeVideoItem.video_id) || '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function duration() {
+      return Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Infinity;
+    }
+
+    function range() {
+      return { start: parseClock(startInput.value), end: parseClock(endInput.value) };
+    }
+
+    function validate() {
+      const { start, end } = range();
+      let msg = '';
+      if (!Number.isFinite(start) || !Number.isFinite(end)) msg = 'Nhập thời gian dạng phút:giây, ví dụ 1:05';
+      else if (end <= start) msg = 'Điểm kết thúc phải sau điểm bắt đầu';
+      else if (end - start > MAX_SECONDS) msg = `Đoạn clip dài tối đa ${MAX_SECONDS / 60} phút`;
+      else if (end - start < 1) msg = 'Đoạn clip phải dài ít nhất 1 giây';
+      info.classList.toggle('is-error', Boolean(msg));
+      info.textContent = msg || `Độ dài ${fmtClock(end - start)} · tối đa ${MAX_SECONDS / 60} phút`;
+      downloadBtn.disabled = phoneBtn.disabled = Boolean(msg) || busy;
+      return !msg;
+    }
+
+    function open() {
+      const now = player.currentTime || 0;
+      const start = Math.max(0, Math.floor(now - 5));
+      const end = Math.min(Math.floor(duration()), start + 30);
+      startInput.value = fmtClock(start);
+      endInput.value = fmtClock(end > start ? end : start + 30);
+      qrBox.hidden = true;
+      qrBox.replaceChildren();
+      pop.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      validate();
+    }
+
+    function close() {
+      pop.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    }
+
+    async function cut() {
+      const vid = videoId();
+      if (!vid || !validate()) return null;
+      const { start, end } = range();
+      busy = true;
+      validate();
+      info.classList.remove('is-error');
+      info.textContent = 'Đang cắt clip...';
+      try {
+        const res = await fetch('/api/clips', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ video_id: vid, start_ms: Math.round(start * 1000), end_ms: Math.round(end * 1000) }),
+        });
+        if (!res.ok) throw new Error(await readError(res, 'Không cắt được clip'));
+        return await res.json();
+      } catch (err) {
+        showToast(`Lỗi: ${err.message}`, 'error');
+        return null;
+      } finally {
+        busy = false;
+        validate();
+      }
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (pop.hidden) open(); else close();
+    });
+    pop.addEventListener('click', e => e.stopPropagation());
+    // Typing times must not trigger the player's keyboard shortcuts (Esc is handled below).
+    pop.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
+    [startInput, endInput].forEach(el => el.addEventListener('input', validate));
+    wrap.querySelectorAll('.seapp-clip-mark').forEach(markBtn => {
+      markBtn.addEventListener('click', () => {
+        const target = markBtn.dataset.mark === 'start' ? startInput : endInput;
+        target.value = fmtClock(player.currentTime || 0);
+        validate();
+      });
+    });
+
+    downloadBtn.addEventListener('click', async () => {
+      const clip = await cut();
+      if (!clip) return;
+      const a = document.createElement('a');
+      a.href = clip.download_url;
+      a.download = clip.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(`Đã cắt ${clip.filename} (${(clip.size_bytes / (1024 * 1024)).toFixed(1)} MB)`, 'success');
+    });
+
+    phoneBtn.addEventListener('click', async () => {
+      const clip = await cut();
+      if (!clip) return;
+      renderQr(qrBox, clip.qr_svg, clip.phone_url);
+      const note = document.createElement('div');
+      note.className = 'seapp-qr-note';
+      note.textContent = 'Quét bằng camera điện thoại (cùng mạng Wi-Fi). Link có hiệu lực 1 giờ.';
+      qrBox.appendChild(note);
+      qrBox.hidden = false;
+    });
+
+    document.addEventListener('click', () => { if (!pop.hidden) close(); });
+    // Esc closes the clip panel first. app.js listens on document (capture), so this must sit on window.
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !pop.hidden) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      }
+    }, true);
+    new MutationObserver(() => { if (modal.hidden) close(); }).observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  // =========================================================================
+  // Phone upload: the booth PC shows a QR code; a phone on the same Wi-Fi opens
+  // mobile_upload.html and sends a video. Progress of those uploads shows here too.
+  // =========================================================================
+  function initPhoneUpload(tabUploadView, modalBackdrop, loadVideosList) {
+    if (!tabUploadView || !modalBackdrop) return;
+    const box = document.createElement('section');
+    box.className = 'seapp-phone-upload';
+    box.innerHTML = `
+      <button id="seappPhoneUploadBtn" type="button" class="seapp-phone-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        Tải lên từ điện thoại (quét QR)
+      </button>
+      <div id="seappPhoneUploadPanel" class="seapp-phone-panel" hidden>
+        <div id="seappPhoneQr" class="seapp-qr-box"></div>
+        <div id="seappPhoneMeta" class="seapp-qr-note"></div>
+        <ul id="seappPhoneJobs" class="seapp-phone-jobs"></ul>
+        <button id="seappPhoneStopBtn" type="button" class="seapp-clip-btn">Tắt mã QR</button>
+      </div>`;
+    tabUploadView.appendChild(box);
+
+    const startBtn = box.querySelector('#seappPhoneUploadBtn');
+    const panel = box.querySelector('#seappPhoneUploadPanel');
+    const qrBox = box.querySelector('#seappPhoneQr');
+    const meta = box.querySelector('#seappPhoneMeta');
+    const jobsList = box.querySelector('#seappPhoneJobs');
+    const stopBtn = box.querySelector('#seappPhoneStopBtn');
+    let token = '';
+    let timer = null;
+    const jobs = new Map(); // job_id -> {el, done}
+
+    function stopPolling() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    }
+
+    function stop() {
+      stopPolling();
+      if (token) {
+        fetch(`/api/phone-upload/${encodeURIComponent(token)}`, { method: 'DELETE' }).catch(() => {});
+      }
+      token = '';
+      panel.hidden = true;
+      startBtn.hidden = false;
+    }
+
+    function renderJob(job, progress) {
+      let entry = jobs.get(job.job_id);
+      if (!entry) {
+        const li = document.createElement('li');
+        li.className = 'seapp-phone-job';
+        jobsList.appendChild(li);
+        entry = { el: li, done: false };
+        jobs.set(job.job_id, entry);
+        showToast(`Điện thoại vừa gửi video ${job.video_id}`, 'info');
+      }
+      const pct = progress ? progress.percent : 0;
+      const msg = progress ? progress.message : 'Đang chờ...';
+      entry.el.textContent = `${job.video_id}: ${pct}% · ${msg}`;
+      if (progress && !entry.done && (progress.status === 'completed' || progress.status === 'failed')) {
+        entry.done = true;
+        entry.el.classList.add(progress.status === 'completed' ? 'is-done' : 'is-failed');
+        if (progress.status === 'completed') {
+          showToast(`Đã nạp video ${job.video_id} từ điện thoại`, 'success');
+          loadVideosList();
+          if (typeof window.seappCheckHealth === 'function') window.seappCheckHealth();
+          if (typeof window.seappInvalidateChapters === 'function') window.seappInvalidateChapters(job.video_id);
+        } else {
+          showToast(`Lỗi khi nạp ${job.video_id}: ${progress.message}`, 'error');
+        }
+      }
+    }
+
+    async function poll() {
+      if (!token) return;
+      try {
+        const res = await fetch(`/api/phone-upload/${encodeURIComponent(token)}`);
+        if (!res.ok) {
+          meta.textContent = await readError(res, 'Mã QR đã hết hạn.');
+          stopPolling();
+          return;
+        }
+        const status = await res.json();
+        const mins = Math.max(0, Math.ceil(status.expires_in / 60));
+        meta.textContent = `Còn ${mins} phút · còn ${status.remaining}/${status.max_uploads} lượt · tối đa ${status.max_mb} MB mỗi video. Điện thoại phải dùng chung mạng Wi-Fi với máy này.`;
+        for (const job of status.jobs) {
+          const known = jobs.get(job.job_id);
+          if (known && known.done) continue;
+          const pRes = await fetch(`/api/progress/${encodeURIComponent(job.job_id)}`);
+          renderJob(job, pRes.ok ? await pRes.json() : null);
+        }
+      } catch (e) {
+        console.error('Phone upload status:', e);
+      }
+    }
+
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      try {
+        const res = await fetch('/api/phone-upload/session', { method: 'POST' });
+        if (!res.ok) throw new Error(await readError(res, 'Không tạo được mã QR'));
+        const session = await res.json();
+        token = session.token;
+        jobs.clear();
+        jobsList.replaceChildren();
+        renderQr(qrBox, session.qr_svg, session.url);
+        panel.hidden = false;
+        startBtn.hidden = true;
+        await poll();
+        stopPolling();
+        timer = setInterval(poll, 2000);
+      } catch (err) {
+        showToast(`Lỗi: ${err.message}`, 'error');
+      } finally {
+        startBtn.disabled = false;
+      }
+    });
+    stopBtn.addEventListener('click', stop);
+
+    // Keep tracking phone uploads while the modal is open; pause polling while it is closed.
+    new MutationObserver(() => {
+      const isOpen = modalBackdrop.classList.contains('is-open') && !modalBackdrop.hidden;
+      if (!isOpen) stopPolling();
+      else if (token && !timer) timer = setInterval(poll, 2000);
+    }).observe(modalBackdrop, { attributes: true, attributeFilter: ['class', 'hidden'] });
   }
 
 })();

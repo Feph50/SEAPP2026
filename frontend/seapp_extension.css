@@ -1021,3 +1021,137 @@ body.seapp-demo-mode #quickNoteModal {
   font-style: italic;
   color: var(--text-2, #475569);
 }
+
+/* ===================== Clip tool (video player) ===================== */
+.seapp-clip-popover {
+  right: 0;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  font-family: var(--f-body);
+  font-size: 12.5px;
+  color: var(--text, #0f172a);
+}
+.seapp-clip-title { font-weight: 600; font-size: 13px; }
+.seapp-clip-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+.seapp-clip-row label { color: var(--text-2, #475569); }
+.seapp-clip-time {
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--r-ui, 6px);
+  background: var(--sheet, #fff);
+  color: var(--text, #0f172a);
+  font-family: var(--f-mono);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.seapp-clip-time:focus { outline: 2px solid var(--brand, #2563eb); outline-offset: -1px; }
+.seapp-clip-mark,
+.seapp-clip-btn {
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--r-ui, 6px);
+  background: var(--sheet, #fff);
+  color: var(--text, #0f172a);
+  font-family: var(--f-body);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.seapp-clip-mark:hover,
+.seapp-clip-btn:hover:not(:disabled) { background: var(--sheet-hover, #f1f5f9); }
+.seapp-clip-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.seapp-clip-btn.is-primary {
+  background: var(--brand, #2563eb);
+  border-color: var(--brand, #2563eb);
+  color: #fff;
+  font-weight: 600;
+}
+.seapp-clip-btn.is-primary:hover:not(:disabled) { background: var(--brand-deep, #1d4ed8); }
+.seapp-clip-info { color: var(--text-2, #475569); font-size: 12px; min-height: 16px; }
+.seapp-clip-info.is-error { color: var(--accent, #e0365e); }
+.seapp-clip-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+/* ===================== QR boxes (clip + phone upload) ===================== */
+.seapp-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.seapp-qr-image {
+  width: 180px;
+  height: 180px;
+  padding: 6px;
+  box-sizing: border-box;
+  background: #fff; /* QR codes need a light background in any theme */
+  border-radius: var(--r-ui, 6px);
+  border: 1px solid var(--line, #e2e8f0);
+}
+.seapp-qr-image svg { width: 100%; height: 100%; display: block; }
+.seapp-qr-url {
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--brand, #2563eb);
+  word-break: break-all;
+  text-align: center;
+}
+.seapp-qr-note { font-size: 11.5px; color: var(--text-2, #475569); text-align: center; line-height: 1.45; }
+
+/* ===================== Phone upload (upload modal) ===================== */
+.seapp-phone-upload {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line, #e2e8f0);
+}
+.seapp-phone-btn {
+  width: 100%;
+  height: 36px;
+  border: 1px solid var(--brand-soft-border, #dbeafe);
+  border-radius: var(--r-ui, 6px);
+  background: var(--brand-soft, #f0f7ff);
+  color: var(--brand, #2563eb);
+  font-family: var(--f-body);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.seapp-phone-btn:hover:not(:disabled) { background: var(--brand-soft-border, #dbeafe); }
+.seapp-phone-panel { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.seapp-phone-panel .seapp-qr-image { width: 200px; height: 200px; }
+.seapp-phone-jobs { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.seapp-phone-job {
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: var(--r-ui, 6px);
+  background: var(--sheet-hover, #f1f5f9);
+  color: var(--text, #0f172a);
+}
+.seapp-phone-job.is-done { background: var(--success-soft, #ecfdf5); color: #047857; }
+.seapp-phone-job.is-failed { background: var(--accent-soft, #fceef2); color: var(--accent, #e0365e); }
+
+/* The clip button sits next to the ASR toggle on the same 32px row. */
+.video-control-right .video-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
