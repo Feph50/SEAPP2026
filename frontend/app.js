@@ -1044,10 +1044,7 @@ function syncSingleQuerySource(card) {
 function renderStages() {
   els.stageList.innerHTML = '';
   state.stages.forEach((stage, index) => {
-    const stageNumber = index + 1;
     const isCompletedTemporalStage = index < state.temporalStage;
-    const stageOcrPercent = normalizeOcrPercent(stage.ocrWeight, 50);
-    const stageAsrPercent = normalizeAsrPercent(stage.asrWeight, 50);
     const card = document.createElement('section');
     card.className = 'stage-card' + (state.stages.length > 1 ? ' has-remove-btn' : '');
     card.dataset.stageId = stage.id;
@@ -1068,15 +1065,12 @@ function renderStages() {
           <span class="query-field-heading"><b class="query-field-icon" aria-hidden="true">${ocrQueryIcon()}</b>OCR Query</span>
           <input class="stage-ocr-query" type="text" placeholder="Nhập chữ xuất hiện trong frame..." autocomplete="off" />
         </label>
-        <output class="stage-ocr-weight-value" hidden>${stageOcrPercent}%</output>
-        <input class="stage-ocr-weight" type="range" min="0" max="100" value="${stageOcrPercent}" step="1" aria-label="Độ chú trọng OCR Query ${stageNumber}" />
-        
+
+
         <label class="asr-query-field">
           <span class="query-field-heading"><b class="query-field-icon" aria-hidden="true">${asrQueryIcon()}</b>ASR Query</span>
           <input class="stage-asr-query" type="text" placeholder="Nhập lời nói cần tìm trong transcript..." autocomplete="off" />
         </label>
-        <output class="stage-asr-weight-value" hidden>${stageAsrPercent}%</output>
-        <input class="stage-asr-weight" type="range" min="0" max="100" value="${stageAsrPercent}" step="1" aria-label="Độ chú trọng ASR Query ${stageNumber}" />
 
         ${isCompletedTemporalStage ? `<button class="stage-re-search-btn" type="button" data-temporal-search-stage="${index}">Tìm lại Query ${stageLetter(index)}</button>` : ''}
       </div>`;
@@ -1118,8 +1112,6 @@ function renderStages() {
       });
     }
 
-    const stageOcrInput = card.querySelector('.stage-ocr-weight');
-    const stageAsrInput = card.querySelector('.stage-asr-weight');
     const stageOcrQuery = card.querySelector('.stage-ocr-query');
     const stageAsrQuery = card.querySelector('.stage-asr-query');
 
@@ -1166,34 +1158,6 @@ function renderStages() {
           event.stopPropagation();
           performSearch(state.searchMode === 'temporal' ? index : null);
         }
-      });
-    }
-
-    if (stageOcrInput) {
-      stage.ocrWeight = stageOcrPercent;
-      stageOcrInput.addEventListener('input', () => {
-        const percent = normalizeOcrPercent(stageOcrInput.value, stageOcrPercent);
-        stage.ocrWeight = percent;
-        stageOcrInput.setAttribute('aria-valuetext', `Text OCR ${percent}%`);
-        const output = card.querySelector('.stage-ocr-weight-value');
-        if (output) output.textContent = `${percent}%`;
-        updateStageFusionSummary();
-        state.fusionWeightsTouched = true;
-      });
-    }
-
-    if (stageAsrInput) {
-      stage.asrWeight = stageAsrPercent;
-      stageAsrInput.disabled = state.backend?.asr_available !== true;
-      stageAsrInput.title = state.backend?.asr_available !== true ? 'Backend ASR chưa sẵn sàng' : '';
-      stageAsrInput.addEventListener('input', () => {
-        const percent = normalizeAsrPercent(stageAsrInput.value, stageAsrPercent);
-        stage.asrWeight = percent;
-        stageAsrInput.setAttribute('aria-valuetext', `ASR ${percent}%`);
-        const output = card.querySelector('.stage-asr-weight-value');
-        if (output) output.textContent = `${percent}%`;
-        updateStageFusionSummary();
-        state.fusionWeightsTouched = true;
       });
     }
 
@@ -1397,24 +1361,19 @@ function syncFusionWeights() {
   // Fusion weight summary is rendered and synced per stage card in renderStages()
 }
 
-// Text query always weighs 100; OCR and ASR use their sliders (default 50 each).
-// Only boxes that hold a query take part, so a box used alone counts 100%;
-// all three together split 100 : 50 : 50 (= 50% / 25% / 25%).
-function fusionWeightsForStage(stage, {hasSemantic = true, hasOcr = true, hasAsr = true} = {}) {
+// Fixed weights: Text 100, OCR 50, ASR 50 (no sliders). Only boxes that hold a query take part,
+// so a box used alone counts 100%; all three together split 100 : 50 : 50 (= 50% / 25% / 25%).
+const FIXED_FUSION_WEIGHTS = {metaclip: 1, ocr: 0.5, asr: 0.5};
+
+function fusionWeightsForStage(_stage, {hasSemantic = true, hasOcr = true, hasAsr = true} = {}) {
   const asrReady = state.backend?.asr_available === true;
   const raw = {
-    metaclip_weight: hasSemantic ? 1 : 0,
-    ocr_weight: hasOcr ? normalizeOcrPercent(stage?.ocrWeight, 50) / 100 : 0,
-    asr_weight: hasAsr && asrReady ? normalizeAsrPercent(stage?.asrWeight, 50) / 100 : 0
+    metaclip_weight: hasSemantic ? FIXED_FUSION_WEIGHTS.metaclip : 0,
+    ocr_weight: hasOcr ? FIXED_FUSION_WEIGHTS.ocr : 0,
+    asr_weight: hasAsr && asrReady ? FIXED_FUSION_WEIGHTS.asr : 0
   };
-  let total = raw.metaclip_weight + raw.ocr_weight + raw.asr_weight;
-  if (total <= 0) {
-    // Every active slider is at 0: share equally between the boxes that have a query.
-    raw.ocr_weight = hasOcr ? 1 : 0;
-    raw.asr_weight = hasAsr && asrReady ? 1 : 0;
-    total = raw.metaclip_weight + raw.ocr_weight + raw.asr_weight;
-    if (total <= 0) return {metaclip_weight: 1, ocr_weight: 0, asr_weight: 0};
-  }
+  const total = raw.metaclip_weight + raw.ocr_weight + raw.asr_weight;
+  if (total <= 0) return {metaclip_weight: 1, ocr_weight: 0, asr_weight: 0};
   return {
     metaclip_weight: raw.metaclip_weight / total,
     ocr_weight: raw.ocr_weight / total,
