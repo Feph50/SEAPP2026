@@ -232,6 +232,10 @@ class VideoIngestionPipeline:
                     logger.warning("Text indexing failed for %s: %s. Keyword search still works.", video_id, exc)
             free_gpu()
 
+        # Make the row replacement (and text units) durable before reporting success.
+        with timed("persist"):
+            self.milvus.persist()
+
         timings["total"] = round(time.perf_counter() - started, 2)
         update_progress(5, 5, f"Hoàn tất! Đã nạp {inserted_count} khung hình ({timings['total']:.1f}s).", 100, searchable=True)
 

@@ -3,9 +3,9 @@ const state = {
   embeddingModel: 'beit3',
   ocrModel: 'union',
   queryMode: 'text',
-  asrWeight: 20,
+  asrWeight: 50,
   asrOnly: false,
-  stages: [{id: 1, name: 'Hành động A', query: '', ocrQuery: '', asrQuery: '', ocrWeight: 41, asrWeight: 20}],
+  stages: [{id: 1, name: 'Hành động A', query: '', ocrQuery: '', asrQuery: '', ocrWeight: 50, asrWeight: 50}],
   temporalSessionId: null,
   temporalStage: 0,
   results: [],
@@ -1021,17 +1021,17 @@ function toggleQuickNoteModal() {
   }
 }
 
-function normalizeOcrPercent(value, fallback = 41) {
+function normalizeOcrPercent(value, fallback = 50) {
   const parsed = Number(value);
   const fallbackValue = Number(fallback);
-  const resolved = Number.isFinite(parsed) ? parsed : (Number.isFinite(fallbackValue) ? fallbackValue : 41);
+  const resolved = Number.isFinite(parsed) ? parsed : (Number.isFinite(fallbackValue) ? fallbackValue : 50);
   return Math.round(Math.min(100, Math.max(0, resolved)));
 }
 
-function normalizeAsrPercent(value, fallback = 20) {
+function normalizeAsrPercent(value, fallback = 50) {
   const parsed = Number(value);
   const fallbackValue = Number(fallback);
-  const resolved = Number.isFinite(parsed) ? parsed : (Number.isFinite(fallbackValue) ? fallbackValue : 20);
+  const resolved = Number.isFinite(parsed) ? parsed : (Number.isFinite(fallbackValue) ? fallbackValue : 50);
   return Math.round(Math.min(100, Math.max(0, resolved)));
 }
 
@@ -1046,8 +1046,8 @@ function renderStages() {
   state.stages.forEach((stage, index) => {
     const stageNumber = index + 1;
     const isCompletedTemporalStage = index < state.temporalStage;
-    const stageOcrPercent = normalizeOcrPercent(stage.ocrWeight, 41);
-    const stageAsrPercent = normalizeAsrPercent(stage.asrWeight, 20);
+    const stageOcrPercent = normalizeOcrPercent(stage.ocrWeight, 50);
+    const stageAsrPercent = normalizeAsrPercent(stage.asrWeight, 50);
     const card = document.createElement('section');
     card.className = 'stage-card' + (state.stages.length > 1 ? ' has-remove-btn' : '');
     card.dataset.stageId = stage.id;
@@ -1172,18 +1172,7 @@ function renderStages() {
     if (stageOcrInput) {
       stage.ocrWeight = stageOcrPercent;
       stageOcrInput.addEventListener('input', () => {
-        let percent = normalizeOcrPercent(stageOcrInput.value, stageOcrPercent);
-        let asr = normalizeAsrPercent(stageAsrInput?.value, stageAsrPercent);
-        if (percent + asr > 100) {
-          asr = 100 - percent;
-          if (stageAsrInput) {
-            stageAsrInput.value = asr;
-            stage.asrWeight = asr;
-            stageAsrInput.setAttribute('aria-valuetext', `ASR ${asr}%`);
-            const output = card.querySelector('.stage-asr-weight-value');
-            if (output) output.textContent = `${asr}%`;
-          }
-        }
+        const percent = normalizeOcrPercent(stageOcrInput.value, stageOcrPercent);
         stage.ocrWeight = percent;
         stageOcrInput.setAttribute('aria-valuetext', `Text OCR ${percent}%`);
         const output = card.querySelector('.stage-ocr-weight-value');
@@ -1198,18 +1187,7 @@ function renderStages() {
       stageAsrInput.disabled = state.backend?.asr_available !== true;
       stageAsrInput.title = state.backend?.asr_available !== true ? 'Backend ASR chưa sẵn sàng' : '';
       stageAsrInput.addEventListener('input', () => {
-        let percent = normalizeAsrPercent(stageAsrInput.value, stageAsrPercent);
-        let ocr = normalizeOcrPercent(stageOcrInput?.value, stageOcrPercent);
-        if (percent + ocr > 100) {
-          ocr = 100 - percent;
-          if (stageOcrInput) {
-            stageOcrInput.value = ocr;
-            stage.ocrWeight = ocr;
-            stageOcrInput.setAttribute('aria-valuetext', `Text OCR ${ocr}%`);
-            const output = card.querySelector('.stage-ocr-weight-value');
-            if (output) output.textContent = `${ocr}%`;
-          }
-        }
+        const percent = normalizeAsrPercent(stageAsrInput.value, stageAsrPercent);
         stage.asrWeight = percent;
         stageAsrInput.setAttribute('aria-valuetext', `ASR ${percent}%`);
         const output = card.querySelector('.stage-asr-weight-value');
@@ -1259,11 +1237,11 @@ function addTemporalStage() {
     asrQuery: '',
     ocrWeight: normalizeOcrPercent(
       state.stages[state.stages.length - 1]?.ocrWeight,
-      41
+      50
     ),
     asrWeight: normalizeAsrPercent(
       state.stages[state.stages.length - 1]?.asrWeight,
-      20
+      50
     ),
     temporalExpanded: true
   });
@@ -1369,18 +1347,14 @@ async function refreshHealth() {
       }
     }
     const defaults = health.default_fusion_weights;
-    if (!state.fusionWeightsTouched && defaults && Number(defaults.metaclip) + Number(defaults.ocr) > 0) {
-      const ocrPercent = Math.round(
-        Number(defaults.ocr) / (Number(defaults.metaclip) + Number(defaults.ocr)) * 100
-      );
-      if (state.stages[0]) state.stages[0].ocrWeight = ocrPercent;
+    if (!state.fusionWeightsTouched && defaults) {
+      const ocrPercent = normalizeOcrPercent(Number(defaults.ocr) * 100, 50);
+      const asrPercent = normalizeAsrPercent(Number(defaults.asr) * 100, 50);
+      state.asrWeight = asrPercent;
       state.stages.forEach(stage => {
         stage.ocrWeight = ocrPercent;
+        stage.asrWeight = asrPercent;
       });
-      if (Number(defaults.asr) > 0) {
-        state.asrWeight = normalizeAsrPercent(Number(defaults.asr) * 100);
-        if (state.stages[0]) state.stages[0].asrWeight = state.asrWeight;
-      }
     }
     renderStages();
     setStatus('Đã kết nối', 'ok');
@@ -1423,31 +1397,28 @@ function syncFusionWeights() {
   // Fusion weight summary is rendered and synced per stage card in renderStages()
 }
 
+// Text query always weighs 100; OCR and ASR use their sliders (default 50 each).
+// Only boxes that hold a query take part, so a box used alone counts 100%;
+// all three together split 100 : 50 : 50 (= 50% / 25% / 25%).
 function fusionWeightsForStage(stage, {hasSemantic = true, hasOcr = true, hasAsr = true} = {}) {
-  const ocrPercent = hasOcr ? normalizeOcrPercent(stage?.ocrWeight, 41) : 0;
-  const asrPercent = hasAsr && state.backend?.asr_available === true ? normalizeAsrPercent(stage?.asrWeight, 20) : 0;
-  
-  let ocrWeight = ocrPercent / 100;
-  let asrWeight = asrPercent / 100;
-  let metaclipWeight = 1 - ocrWeight - asrWeight;
-  
-  if (!hasSemantic) {
-    metaclipWeight = 0;
-  }
-  
-  const total = metaclipWeight + ocrWeight + asrWeight;
+  const asrReady = state.backend?.asr_available === true;
+  const raw = {
+    metaclip_weight: hasSemantic ? 1 : 0,
+    ocr_weight: hasOcr ? normalizeOcrPercent(stage?.ocrWeight, 50) / 100 : 0,
+    asr_weight: hasAsr && asrReady ? normalizeAsrPercent(stage?.asrWeight, 50) / 100 : 0
+  };
+  let total = raw.metaclip_weight + raw.ocr_weight + raw.asr_weight;
   if (total <= 0) {
-    return {
-      metaclip_weight: hasSemantic ? 1 : 0,
-      ocr_weight: hasOcr && !hasSemantic ? 1 : 0,
-      asr_weight: hasAsr && !hasSemantic && !hasOcr ? 1 : 0
-    };
+    // Every active slider is at 0: share equally between the boxes that have a query.
+    raw.ocr_weight = hasOcr ? 1 : 0;
+    raw.asr_weight = hasAsr && asrReady ? 1 : 0;
+    total = raw.metaclip_weight + raw.ocr_weight + raw.asr_weight;
+    if (total <= 0) return {metaclip_weight: 1, ocr_weight: 0, asr_weight: 0};
   }
-  
   return {
-    metaclip_weight: metaclipWeight / total,
-    ocr_weight: ocrWeight / total,
-    asr_weight: asrWeight / total
+    metaclip_weight: raw.metaclip_weight / total,
+    ocr_weight: raw.ocr_weight / total,
+    asr_weight: raw.asr_weight / total
   };
 }
 
@@ -3629,7 +3600,8 @@ async function performSearch(requestedTemporalStageIndex = null) {
     const hasOcr = ocrWeight > 0 || Boolean(ocrQuery);
     const hasAsr = asrWeight > 0 || Boolean(asrQuery);
 
-    const metaParts = [modelLabel];
+    const visualWeight = Math.round(Number(requestBody.metaclip_weight || 0) * 100);
+    const metaParts = [visualWeight > 0 && !temporal && !multi ? `${modelLabel} ${visualWeight}%` : modelLabel];
     if (temporal) {
       metaParts.push(`Temporal (${payload.stage_count || queries.length})`);
     } else if (multi) {
@@ -3664,11 +3636,11 @@ function resetWorkspace() {
   state.searchMode = 'temporal';
   state.embeddingModel = 'metaclip';
   state.queryMode = 'text';
-  state.asrWeight = 20;
+  state.asrWeight = 50;
   state.asrOnly = false;
   state.temporalSessionId = null;
   state.temporalStage = 0;
-  state.stages = [{id: Date.now(), name: 'Hành động A', query: '', ocrQuery: '', asrQuery: '', ocrWeight: 41, asrWeight: 20}];
+  state.stages = [{id: Date.now(), name: 'Hành động A', query: '', ocrQuery: '', asrQuery: '', ocrWeight: 50, asrWeight: 50}];
   state.results = [];
   hideCorrectCelebration();
   clearSubmissionFeedback();

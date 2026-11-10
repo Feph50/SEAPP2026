@@ -107,3 +107,14 @@ def test_health_reports_checks(server_client):
     assert {"Milvus", "GPU", "FFmpeg", "Ổ đĩa"} <= names
     milvus = next(c for c in data["checks"] if c["name"] == "Milvus")
     assert milvus["ok"] is True
+
+
+def test_failed_ingestion_removes_the_upload(server_client):
+    server = server_client.server
+    server.pipeline.process_video.side_effect = RuntimeError("Cannot open video file")
+    res = _upload(server_client, name="broken.mp4")
+    assert res.status_code == 200
+    job = server_client.get(f"/api/progress/{res.json()['job_id']}").json()
+    assert job["status"] == "failed"
+    assert not (server.config.videos_dir / "broken.mp4").exists()  # no orphan file left behind
+    server.milvus.delete_video.assert_called_with("broken")

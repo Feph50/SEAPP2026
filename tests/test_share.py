@@ -174,3 +174,14 @@ def test_clip_routes(server_client, monkeypatch):  # noqa: F811
     assert dl.status_code == 200 and dl.content == b"clip-bytes"
     assert 'filename="V_00m01s-00m03s.mp4"' in dl.headers["content-disposition"]
     assert server_client.get("/api/clips/unknownunknownunknown").status_code == 404
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+def test_clip_range_is_checked_against_video_length(tmp_path):
+    _make_video(tmp_path / "V.mp4", seconds=4)
+    clips = ClipService(tmp_path, tmp_path / "clips")
+    with pytest.raises(ClipError):
+        clips.create("V", 10_000, 20_000)  # starts after the 4 s video ends
+    clip = clips.create("V", 2000, 30_000)  # runs past the end -> stops at the end
+    assert clip["duration_ms"] == 2000
+    assert clip["filename"] == "V_00m02s-00m04s.mp4"

@@ -15,7 +15,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, BackgroundTa
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 import uvicorn
 
 from .config import CONFIG, AppConfig
@@ -56,6 +56,7 @@ _HLS_LOCK = threading.Lock()
 
 ALLOWED_UPLOAD_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
 UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024
+MAX_TOP_K = 1000  # Milvus caps a search at 16384 hits; the service asks for 2 x top_k
 
 
 def system_checks(config: AppConfig, milvus_ok: bool, milvus_stats: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -132,10 +133,27 @@ class SearchRequest(BaseModel):
     ocr_query: Optional[str] = ""
     asr_query: Optional[str] = ""
     video_id: Optional[str] = None
-    metaclip_weight: float = 0.6
-    ocr_weight: float = 0.2
-    asr_weight: float = 0.2
+    # Text query 100, OCR 50, ASR 50; only the boxes that hold a query share the score.
+    metaclip_weight: float = 1.0
+    ocr_weight: float = 0.5
+    asr_weight: float = 0.5
     top_k: int = 60
+
+    @field_validator("top_k", mode="before")
+    @classmethod
+    def _clamp_top_k(cls, value):
+        try:
+            return min(MAX_TOP_K, max(1, int(value)))
+        except (TypeError, ValueError):
+            return 60
+
+    @field_validator("metaclip_weight", "ocr_weight", "asr_weight", mode="before")
+    @classmethod
+    def _non_negative_weight(cls, value):
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            return 0.0
     search_mode: Optional[str] = "hybrid"
     embedding_model: Optional[str] = None
     ocr_model: Optional[str] = None
@@ -282,6 +300,21 @@ class AppServer:
         self._configure_middlewares()
         self._configure_routes()
         self._mount_static()
+
+    def cached_total_entities(self, max_age_s: float = 30.0) -> int:
+        """Collection size for the result header; count(*) costs ~0.4 s, so it is cached briefly."""
+        now = time.monotonic()
+        cached = getattr(self, "_entity_count_cache", None)
+        if cached and now - cached[0] < max_age_s:
+            return cached[1]
+        count = 0
+        if hasattr(self.milvus, "get_stats"):
+            try:
+                count = int(self.milvus.get_stats().get("total_entities", 0) or 0)
+            except Exception:
+                count = 0
+        self._entity_count_cache = (now, count)
+        return count
 
     def _text_search_check(self, milvus_ok: bool) -> Dict[str, Any]:
         if self.text_embedder is None:
@@ -561,6 +594,14 @@ class AppServer:
             except Exception as exc:
                 logger.error("Ingestion failed for %s: %s", v_id, exc, exc_info=True)
                 self.job_manager.fail_job(j_id, str(exc))
+                # A failed video has no manifest, so it would never show up in "Kho video" to be
+                # deleted: remove its file, keyframes and any partial Milvus rows right away.
+                cleanup = getattr(self, "_delete_video_artifacts", None)
+                if cleanup is not None:
+                    try:
+                        cleanup(v_id)
+                    except Exception as cleanup_exc:
+                        logger.warning("Cleanup after failed ingestion of %s failed: %s", v_id, cleanup_exc)
             finally:
                 self._release_video_id(v_id)
 
@@ -685,9 +726,9 @@ class AppServer:
                 },
                 "asr_available": True,
                 "default_fusion_weights": {
-                    "metaclip": 0.6,
-                    "ocr": 0.2,
-                    "asr": 0.2,
+                    "metaclip": 1.0,
+                    "ocr": 0.5,
+                    "asr": 0.5,
                 },
             }
 
@@ -801,12 +842,7 @@ class AppServer:
                     h.setdefault("shot_id", str(h.get("frame_idx", 0)))
                     formatted_results.append(h)
 
-                total_entities = 0
-                if hasattr(self.milvus, "get_stats"):
-                    try:
-                        total_entities = self.milvus.get_stats().get("total_entities", 0)
-                    except Exception:
-                        pass
+                total_entities = self.cached_total_entities()
 
                 t_server_total = (time.perf_counter() - t0_server) * 1000.0
                 timings["total_ms"] = round(t_server_total, 2)
@@ -1163,6 +1199,9 @@ class AppServer:
 
             logger.info("Successfully deleted all system artifacts for video %s", video_id)
             return {"status": "ok", "deleted_video_id": video_id}
+
+        # Also used to clean up after an ingestion that failed (corrupt file, no keyframes, ...).
+        self._delete_video_artifacts = delete_video_artifacts
 
         @self.app.delete("/api/videos/{video_id}")
         def delete_video(video_id: str, request: Request):

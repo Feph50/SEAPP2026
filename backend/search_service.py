@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -55,6 +56,8 @@ class SearchService:
         self.asr_segment_loader = asr_segment_loader
         # Multilingual sentence embedder; when set, OCR/ASR queries also match by meaning.
         self.text_embedder = text_embedder
+        # Visual / OCR / ASR branches of one search run side by side (Milvus calls are I/O bound).
+        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="search")
 
     def _semantic_score(self, similarity: float) -> float:
         """Maps E5 cosine (useful range ~min_sim..0.92) to (0, 0.95]; an exact keyword hit stays 1.0."""
@@ -71,21 +74,32 @@ class SearchService:
         video_id: Optional[str],
     ) -> int:
         """Adds meaning-based OCR/ASR matches; returns how many units matched."""
+        units = self._fetch_semantic_units(source, keyword, top_k, video_id)
+        return self._apply_semantic_units(results_by_keyframe, source, units)
+
+    def _fetch_semantic_units(self, source: str, keyword: str, top_k: int, video_id: Optional[str]) -> List[Dict[str, Any]]:
+        """Meaning-based OCR/ASR candidates (E5 query vector -> text-unit collection)."""
         if self.text_embedder is None or not hasattr(self.milvus, "search_text_units"):
-            return 0
+            return []
         try:
             query_vec = self.text_embedder.encode_query(keyword)
-            units = self.milvus.search_text_units(
+            return self.milvus.search_text_units(
                 query_vec,
                 top_k=top_k * 2,
                 source=source,
                 video_id=video_id,
                 min_similarity=float(getattr(self.config, "text_min_similarity", 0.82)),
-            )
+            ) or []
         except Exception as exc:
             logger.warning("Semantic %s search failed: %s", source, exc)
-            return 0
+            return []
 
+    def _apply_semantic_units(
+        self,
+        results_by_keyframe: Dict[str, Dict[str, Any]],
+        source: str,
+        units: List[Dict[str, Any]],
+    ) -> int:
         score_key = f"{source}_score"
         text_key = f"{source}_text"
         seen_moments: List[Tuple[str, str, int]] = []
@@ -158,58 +172,97 @@ class SearchService:
         ocr_query: str = "",
         asr_query: str = "",
         video_id: Optional[str] = None,
-        metaclip_weight: float = 0.6,
-        ocr_weight: float = 0.2,
-        asr_weight: float = 0.2,
+        metaclip_weight: float = 1.0,
+        ocr_weight: float = 0.5,
+        asr_weight: float = 0.5,
         top_k: int = 60,
         return_timings: bool = False,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], Dict[str, float]]]:
         """
         Executes multimodal search across Visual (MetaCLIP-2), Scene Text (OCR), and Speech (ASR).
         Accurately measures detailed wall-clock execution time for each major stage.
+
+        Weights (default Text 1.0 / OCR 0.5 / ASR 0.5) are shared only among the sources that have
+        a query: one source alone gets 100%, all three together get 50% / 25% / 25%.
         """
         t0_total = time.perf_counter()
+        top_k = max(1, int(top_k))
+        query = (query or "").strip()
+        metaclip_weight, ocr_weight, asr_weight = (max(0.0, float(w)) for w in (metaclip_weight, ocr_weight, asr_weight))
 
-        # Normalize weights
-        weight_sum = metaclip_weight + ocr_weight + asr_weight
+        # Legacy single-box mode: with visual weight 0 the text query also feeds OCR/ASR.
+        ocr_terms = (ocr_query or (query if ocr_weight > 0 and not metaclip_weight else "")).strip()
+        asr_terms = (asr_query or (query if asr_weight > 0 and not metaclip_weight else "")).strip()
+
+        # Only sources that actually have a query take part in the weighting.
+        active = {
+            "metaclip": metaclip_weight if query else 0.0,
+            "ocr": ocr_weight if ocr_terms else 0.0,
+            "asr": asr_weight if asr_terms else 0.0,
+        }
+        weight_sum = sum(active.values())
         if weight_sum <= 0:
-            metaclip_weight, ocr_weight, asr_weight = 1.0, 0.0, 0.0
-        else:
-            metaclip_weight /= weight_sum
-            ocr_weight /= weight_sum
-            asr_weight /= weight_sum
+            # Every slider of a filled box is at 0: share equally between the filled boxes.
+            active = {
+                "metaclip": 1.0 if query else 0.0,
+                "ocr": 1.0 if ocr_terms else 0.0,
+                "asr": 1.0 if asr_terms else 0.0,
+            }
+            weight_sum = sum(active.values())
+        if weight_sum <= 0:
+            return ([], {"total_ms": 0.0}) if return_timings else []
+        metaclip_weight = active["metaclip"] / weight_sum
+        ocr_weight = active["ocr"] / weight_sum
+        asr_weight = active["asr"] / weight_sum
 
         results_by_keyframe: Dict[str, Dict[str, Any]] = {}
 
-        # 1. Visual Semantic Search via MetaCLIP-2
-        visual_hits = []
+        # 1-3. Visual (MetaCLIP-2), OCR and ASR candidates are fetched in parallel; they are
+        # merged below in a fixed order so results do not depend on which branch finishes first.
         t_embed = 0.0
         t_vec = 0.0
-        if query.strip() and metaclip_weight > 0:
-            t0_embed = time.perf_counter()
-            query_vec = self.embedder.encode_text(query.strip())
-            t_embed = (time.perf_counter() - t0_embed) * 1000.0
+        run_ocr = bool(ocr_terms and ocr_weight > 0)
+        run_asr = bool(asr_terms and asr_weight > 0)
 
-            t0_vec = time.perf_counter()
-            raw_visual = self.milvus.search_vector(query_vec, top_k=top_k * 2, video_id=video_id)
+        def visual_branch():
+            t0 = time.perf_counter()
+            vec = self.embedder.encode_text(query)
+            t1 = time.perf_counter()
+            hits = self.milvus.search_vector(vec, top_k=top_k * 2, video_id=video_id)
+            return hits, (t1 - t0) * 1000.0, (time.perf_counter() - t1) * 1000.0
+
+        t0_text = time.perf_counter()
+        futures = {}
+        if query and metaclip_weight > 0:
+            futures["visual"] = self._pool.submit(visual_branch)
+        if run_ocr:
+            futures["ocr_kw"] = self._pool.submit(self.milvus.search_text, "ocr_text", ocr_terms, limit=top_k * 2, video_id=video_id)
+            futures["ocr_sem"] = self._pool.submit(self._fetch_semantic_units, "ocr", ocr_terms, top_k, video_id)
+        if run_asr:
+            futures["asr_kw"] = self._pool.submit(self.milvus.search_text, "asr_text", asr_terms, limit=top_k * 2, video_id=video_id)
+            futures["asr_sem"] = self._pool.submit(self._fetch_semantic_units, "asr", asr_terms, top_k, video_id)
+        done = {name: f.result() for name, f in futures.items()}  # re-raises branch errors
+
+        if "visual" in done:
+            raw_visual, t_embed, t_vec = done["visual"]
             visual_hits = normalize_scores(raw_visual, "score")
+            # MetaCLIP cosines sit around 0.2-0.35 while an exact keyword hit scores 1.0; rescale so the
+            # best visual match of this search is 1.0, otherwise the Text box (weight 100) is drowned
+            # out by OCR/ASR keyword hits (weight 50).
+            best = max((h["norm_score"] for h in visual_hits), default=0.0)
             for hit in visual_hits:
                 kid = hit["keyframe_id"]
                 results_by_keyframe[kid] = {
                     **hit,
-                    "visual_score": hit["norm_score"],
+                    "visual_similarity": round(hit["norm_score"], 4),
+                    "visual_score": round(hit["norm_score"] / best, 4) if best > 0 else 0.0,
                     "ocr_score": 0.0,
                     "asr_score": 0.0,
                     "match_type": "semantic",
                 }
-            t_vec = (time.perf_counter() - t0_vec) * 1000.0
 
-        # 2 & 3. OCR Text Search & ASR Speech Search
-        t0_text = time.perf_counter()
-        target_ocr_kw = (ocr_query or (query if ocr_weight > 0 and not metaclip_weight else "")).strip()
-        if target_ocr_kw and ocr_weight > 0:
-            raw_ocr = self.milvus.search_text("ocr_text", target_ocr_kw, limit=top_k * 2, video_id=video_id)
-            for hit in raw_ocr:
+        if run_ocr:
+            for hit in done["ocr_kw"] or []:
                 kid = hit["keyframe_id"]
                 hit["score"] = 1.0  # Exact match score
                 if kid in results_by_keyframe:
@@ -223,14 +276,10 @@ class SearchService:
                         "asr_score": 0.0,
                         "match_type": "ocr",
                     }
+            self._apply_semantic_units(results_by_keyframe, "ocr", done["ocr_sem"])
 
-        if target_ocr_kw and ocr_weight > 0:
-            self._merge_semantic_text(results_by_keyframe, "ocr", target_ocr_kw, top_k, video_id)
-
-        target_asr_kw = (asr_query or (query if asr_weight > 0 and not metaclip_weight else "")).strip()
-        if target_asr_kw and asr_weight > 0:
-            raw_asr = self.milvus.search_text("asr_text", target_asr_kw, limit=top_k * 2, video_id=video_id)
-            for hit in raw_asr:
+        if run_asr:
+            for hit in done["asr_kw"] or []:
                 kid = hit["keyframe_id"]
                 if kid in results_by_keyframe:
                     results_by_keyframe[kid]["asr_score"] = 1.0
@@ -245,10 +294,11 @@ class SearchService:
                     }
             self._attach_phrase_times(
                 [item for item in results_by_keyframe.values() if item.get("asr_score", 0) > 0],
-                target_asr_kw,
+                asr_terms,
             )
-            self._merge_semantic_text(results_by_keyframe, "asr", target_asr_kw, top_k, video_id)
-        t_text = (time.perf_counter() - t0_text) * 1000.0
+            self._apply_semantic_units(results_by_keyframe, "asr", done["asr_sem"])
+        # Wall time of all branches minus the visual part = time spent waiting only for text search.
+        t_text = max(0.0, (time.perf_counter() - t0_text) * 1000.0 - t_embed - t_vec)
 
         # 4. Multimodal Fusion (Harmonic for Visual + OCR, linear combination for ASR)
         t0_fuse = time.perf_counter()

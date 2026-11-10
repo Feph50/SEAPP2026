@@ -61,7 +61,11 @@ class MetaClipEmbedder:
         if not text or not text.strip():
             return np.zeros((self.config.embedding_dim,), dtype=np.float32)
 
-        inputs = self.tokenizer(text=[text.strip()], padding=True, truncation=True, return_tensors="pt")
+        # The tokenizer may not know the text tower's limit (77 for CLIP-style models), so pass it
+        # explicitly; otherwise a long query crashes the model instead of being truncated.
+        text_cfg = getattr(getattr(self.model, "config", None), "text_config", None)
+        max_len = int(getattr(text_cfg, "max_position_embeddings", 0) or 77)
+        inputs = self.tokenizer(text=[text.strip()], padding=True, truncation=True, max_length=max_len, return_tensors="pt")
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
         with torch.inference_mode():

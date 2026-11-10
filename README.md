@@ -17,7 +17,7 @@ Dự án phát triển cho **Cuộc thi Triển lãm Ứng dụng SEAPP 2026 (UI
    - Tìm kiếm theo nội dung hình ảnh (Visual Semantic).
    - Tìm kiếm theo chữ xuất hiện trên video (Scene-text OCR).
    - Tìm kiếm theo lời nói / giọng nói (ASR Voiceover).
-   - Dung hợp đa phương thức: trung bình điều hòa có trọng số giữa điểm hình ảnh và OCR, cộng thêm điểm ASR theo trọng số (mặc định 0.6 / 0.2 / 0.2).
+   - Dung hợp đa phương thức: trung bình điều hòa có trọng số giữa điểm hình ảnh và OCR, cộng thêm điểm ASR theo trọng số. Mặc định Text 100 · OCR 50 · ASR 50; chỉ các ô có nhập câu tìm mới chia điểm (dùng riêng một ô = 100%, cả ba ô = 50% / 25% / 25%). Điểm hình ảnh được quy về thang của lần tìm (khung khớp nhất = 1,0) để không bị kết quả khớp từ khóa lấn át. Ba nhánh hình / OCR / ASR chạy song song.
    - Tìm kiếm chữ (OCR/ASR) không phân biệt hoa thường và không cần gõ dấu ("ha noi" khớp "Hà Nội").
    - **Tìm theo nghĩa** cho chữ và lời nói bằng `intfloat/multilingual-e5-base`: gõ "kẻ gian lẻn vào cửa hàng" ra câu "sau khi lẻn vào bên trong tiệm…". Khớp từ khóa chính xác vẫn được xếp trên cùng.
 3. **Định vị & Nhảy mốc thời gian Video (Jump-to-Second Player)**:

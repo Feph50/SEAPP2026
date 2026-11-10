@@ -247,6 +247,19 @@ class MilvusManager:
         mr = self.collection.insert(entities)
         return [int(pk) for pk in mr.primary_keys]
 
+    def persist(self) -> None:
+        """Flushes inserts AND deletes to object storage.
+
+        Without a flush, Milvus keeps deletes only in its in-memory/WAL state; if the container is
+        stopped abruptly (Docker Desktop quit, laptop shutdown) deleted rows come back after restart.
+        """
+        try:
+            self.collection.flush()
+            if self.has_text_collection():
+                self.text_collection.flush()
+        except Exception as exc:  # flushing is best effort; data is still served before it lands
+            logger.warning("Milvus flush failed: %s", exc)
+
     def delete_ids(self, ids: List[int], chunk_size: int = 1000) -> None:
         """Deletes rows by primary key (used to replace visual-only rows after OCR/ASR)."""
         clean = [int(i) for i in ids]
@@ -368,6 +381,7 @@ class MilvusManager:
         self.collection.delete(expr)
         if self.has_text_collection():
             self.text_collection.delete(expr)
+        self.persist()
         logger.info("Deleted video %s from Milvus.", video_id)
         return True
 

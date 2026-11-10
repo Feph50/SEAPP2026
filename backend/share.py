@@ -70,6 +70,11 @@ def _fmt_mmss(ms: int) -> str:
     return f"{s // 60:02d}m{s % 60:02d}s"
 
 
+def _fmt_clock(ms: int) -> str:
+    s = max(0, int(ms) // 1000)
+    return f"{s // 60}:{s % 60:02d}"
+
+
 class ClipError(ValueError):
     pass
 
@@ -91,6 +96,7 @@ class ClipService:
         self._slots = threading.BoundedSemaphore(max_parallel)
         self._clips: Dict[str, Dict[str, Any]] = {}
         self._by_range: Dict[tuple, str] = {}
+        self._durations: Dict[tuple, int] = {}
         # Clip ids live in memory only, so files left by a previous run can never be served again.
         if self.clips_dir.exists():
             for old in self.clips_dir.glob("*.mp4"):
@@ -103,6 +109,24 @@ class ClipService:
                 Path(meta["path"]).unlink(missing_ok=True)
                 self._clips.pop(clip_id, None)
                 self._by_range.pop(meta["range_key"], None)
+
+    def _duration_ms(self, src: Path) -> int:
+        """Video length via ffprobe (cached per file version); 0 if it cannot be read."""
+        stat = src.stat()
+        key = (str(src), stat.st_mtime_ns, stat.st_size)
+        cached = self._durations.get(key)
+        if cached is not None:
+            return cached
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)],
+                capture_output=True, text=True, timeout=30,
+            )
+            duration = int(float(out.stdout.strip()) * 1000)
+        except Exception:
+            duration = 0
+        self._durations[key] = duration
+        return duration
 
     def _ffmpeg_cmd(self, src: Path, out: Path, start_ms: int, end_ms: int) -> List[str]:
         return [
@@ -125,6 +149,11 @@ class ClipService:
         src = self.videos_dir / f"{video_id}.mp4"
         if not src.exists():
             raise FileNotFoundError(video_id)
+        duration_ms = self._duration_ms(src)
+        if duration_ms:
+            if start_ms > duration_ms - 1000:  # leave at least 1 s of video
+                raise ClipError(f"Điểm bắt đầu nằm sau cuối video (video dài {_fmt_clock(duration_ms)})")
+            end_ms = min(end_ms, duration_ms)  # a clip running past the end just stops there
 
         range_key = (video_id, start_ms, end_ms)
         with self._lock:
