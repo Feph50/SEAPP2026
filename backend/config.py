@@ -3,6 +3,13 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# Model weights (MetaCLIP-2, PP-OCRv6, ChunkFormer, E5, OmniShotCut) are cached inside the project
+# (models/huggingface) instead of the user profile on drive C. This must run before huggingface_hub
+# or transformers are imported. Set HF_HOME yourself to use another folder, and HF_HUB_OFFLINE=1 to
+# forbid any download.
+os.environ.setdefault("HF_HOME", str(Path(__file__).resolve().parent.parent / "models" / "huggingface"))
+
 import torch
 
 

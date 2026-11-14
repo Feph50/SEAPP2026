@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from collections import OrderedDict
 import json
 import logging
@@ -34,6 +35,7 @@ from .security import (
     is_valid_video_id,
     require_hls_filename,
     require_local_admin,
+    require_local_upload,
     require_video_id,
     safe_join,
     sanitize_video_id,
@@ -256,7 +258,12 @@ class AppServer:
 
     def __init__(self, config: AppConfig = CONFIG):
         self.config = config
-        self.app = FastAPI(title="SEAPP 2026 Multimodal Video Search API", version="2.0.0")
+        @asynccontextmanager
+        async def lifespan(_app: FastAPI):
+            yield
+            self._flush_on_shutdown()
+
+        self.app = FastAPI(title="SEAPP 2026 Multimodal Video Search API", version="2.0.0", lifespan=lifespan)
         self.job_manager = IngestionJobManager()
         self._ingest_lock = threading.Lock()
         self._id_lock = threading.Lock()
@@ -300,6 +307,14 @@ class AppServer:
         self._configure_middlewares()
         self._configure_routes()
         self._mount_static()
+
+    def _flush_on_shutdown(self) -> None:
+        """Ctrl+C / normal exit: write pending Milvus inserts and deletes to disk."""
+        try:
+            self.milvus.persist()
+            logger.info("Milvus flushed before shutdown.")
+        except Exception as exc:
+            logger.warning("Flush on shutdown failed: %s", exc)
 
     def cached_total_entities(self, max_age_s: float = 30.0) -> int:
         """Collection size for the result header; count(*) costs ~0.4 s, so it is cached briefly."""
@@ -734,11 +749,13 @@ class AppServer:
 
         @self.app.post("/api/upload")
         def upload_video(
+            request: Request,
             background_tasks: BackgroundTasks,
             file: UploadFile = File(...),
             video_id: Optional[str] = Form(None),
             asr_lang: str = Form("vi"),
         ):
+            require_local_upload(request)
             return self.accept_upload(background_tasks, file, video_id, asr_lang)
 
         # ---------------- Clips: cut and download a part of a video ----------------
@@ -1220,6 +1237,13 @@ class AppServer:
                 except Exception as e:
                     logger.warning("Error deleting custom video %s: %s", path, e)
             return {"status": "ok", "deleted_count": len(deleted), "deleted_videos": deleted}
+
+        @self.app.post("/api/admin/flush")
+        def flush_database(request: Request):
+            """Writes pending Milvus inserts/deletes to disk (used by stop_app.ps1 before shutdown)."""
+            require_local_admin(request)
+            self.milvus.persist()
+            return {"status": "ok"}
 
         @self.app.post("/api/admin/reset_database")
         def reset_database(request: Request):

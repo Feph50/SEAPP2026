@@ -22,3 +22,6 @@ Thumbs.db
 # Local secrets (never commit)
 Important.txt
 .claude/
+
+# Model weights cache (re-downloadable)
+models/

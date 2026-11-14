@@ -14,7 +14,9 @@ from backend.config import AppConfig
 
 
 @pytest.fixture
-def server_client(tmp_path):
+def server_client(tmp_path, monkeypatch):
+    # TestClient is not a loopback address; most tests exercise the upload logic itself.
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_UPLOAD", "1")
     from backend.server import AppServer
 
     config = AppConfig()
@@ -118,3 +120,17 @@ def test_failed_ingestion_removes_the_upload(server_client):
     assert job["status"] == "failed"
     assert not (server.config.videos_dir / "broken.mp4").exists()  # no orphan file left behind
     server.milvus.delete_video.assert_called_with("broken")
+
+
+def test_direct_upload_is_limited_to_the_booth_pc(server_client, monkeypatch):
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_UPLOAD", raising=False)
+    res = _upload(server_client)  # TestClient connects from a non-loopback address
+    assert res.status_code == 403 and "QR" in res.json()["detail"]
+    assert list(server_client.server.config.videos_dir.iterdir()) == []
+
+    # Phones still upload through a QR token (the session itself is created on the booth PC).
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_ADMIN", "1")
+    token = server_client.post("/api/phone-upload/session").json()["token"]
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_ADMIN", raising=False)
+    phone = server_client.post(f"/api/phone-upload/{token}", files={"file": ("p.mp4", b"video", "video/mp4")})
+    assert phone.status_code == 200

@@ -443,7 +443,11 @@
           body: formData,
         });
 
-        if (!res.ok) throw new Error('Upload thất bại');
+        if (!res.ok) {
+          let detail = '';
+          try { detail = (await res.json()).detail || ''; } catch (e) { /* not JSON */ }
+          throw new Error(detail || 'Upload thất bại');
+        }
         const data = await res.json();
         const jobId = data.job_id;
         let announcedSearchable = false;

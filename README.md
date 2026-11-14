@@ -31,7 +31,9 @@ Dự án phát triển cho **Cuộc thi Triển lãm Ứng dụng SEAPP 2026 (UI
 ```text
 D:\SEAPP_2026_Website\
 ├── docker-compose.yml          # Milvus Standalone (etcd, minio, milvus v2.4.15)
+├── setup.ps1                   # Cài đặt máy mới (venv, thư viện ghim phiên bản, model)
 ├── start_app.ps1               # Script khởi động Milvus & FastAPI Backend
+├── stop_app.ps1                # Tắt an toàn (flush Milvus rồi dừng container)
 ├── backend\                    # Thư mục backend phẳng duy nhất (Chuẩn OOP)
 │   ├── config.py               # Class AppConfig (Cấu hình hệ thống & đường dẫn)
 │   ├── milvus_manager.py       # Class MilvusManager (Quản lý collection & HNSW search)
@@ -57,6 +59,22 @@ D:\SEAPP_2026_Website\
 ```
 
 ---
+
+## 🧰 Cài đặt trên máy mới
+
+Yêu cầu: Windows, Python 3.10, FFmpeg, Docker Desktop, GPU NVIDIA (khuyến nghị, ≥ 4 GB VRAM).
+
+```powershell
+.\setup.ps1                 # tạo .venv, cài thư viện đúng phiên bản (requirements.lock.txt), tải model (~3,7 GB)
+.\setup.ps1 -SkipModels     # nếu đã chép sẵn thư mục models\ từ máy khác
+.\setup.ps1 -CpuOnly        # máy không có GPU NVIDIA (chậm hơn nhiều)
+```
+
+- Mọi thư viện được ghim phiên bản chính xác (`requirements.txt` cho thư viện chính, `requirements.lock.txt` cho cả thư viện gián tiếp). Không dùng `pip install` tự do để tránh lệch phiên bản.
+- Trọng số model nằm trong `models\huggingface` (nằm trong thư mục dự án, không ghi vào ổ C). Đặt biến môi trường `HF_HOME` để dùng thư mục khác. Kiểm tra: `python scripts/download_models.py --check`.
+- `.\start_app.ps1` tự dùng `.venv`; tắt an toàn bằng `.\stop_app.ps1` (ghi dữ liệu Milvus xuống đĩa rồi dừng container). **Luôn tắt bằng `stop_app.ps1` trước khi rút USB hoặc tắt máy.**
+- Upload video trực tiếp chỉ cho phép từ chính máy chạy server. Thiết bị khác trong mạng gửi video bằng mã QR (có giới hạn thời gian, số lượt, dung lượng). Đặt `SEAPP_ALLOW_REMOTE_UPLOAD=1` nếu cố ý mở upload cho cả mạng.
+- Milvus có `restart: unless-stopped`: Docker Desktop mở lên là Milvus tự chạy lại.
 
 ## 🚀 Hướng dẫn Chạy Hệ thống
 
@@ -125,6 +143,8 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `SEAPP_ALLOW_REMOTE_ADMIN` | (tắt) | Đặt `1` để cho phép xóa video / reset database từ máy khác trong mạng LAN. Mặc định chỉ máy chạy server được làm. |
+| `SEAPP_ALLOW_REMOTE_UPLOAD` | (tắt) | Đặt `1` để cho phép upload video trực tiếp từ thiết bị khác trong mạng (mặc định chỉ máy chạy server; điện thoại dùng mã QR). |
+| `HF_HOME` | `models\huggingface` | Thư mục chứa trọng số model. |
 | `SEAPP_CORS_ORIGINS` | (rỗng) | Danh sách origin được gọi API từ trang khác, phân tách bằng dấu phẩy. Giao diện chạy cùng địa chỉ server nên không cần đặt. |
 | `SEAPP_MAX_UPLOAD_MB` | `2048` | Dung lượng tối đa của một video tải lên. |
 | `SEAPP_SEMANTIC_TEXT` | `1` | `0` để tắt tìm theo nghĩa cho OCR/ASR (không nạp model văn bản, tiết kiệm ~540 MB VRAM). |

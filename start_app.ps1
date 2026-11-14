@@ -73,4 +73,6 @@ if (-not $NoBrowser) {
 
 # 3. Backend (foreground; Ctrl+C to stop)
 Write-Host "[3/3] Starting backend at http://localhost:9090 (status: http://localhost:9090/status.html)" -ForegroundColor Magenta
-python -m backend.server
+# Use the project's virtual environment (created by setup.ps1) when it exists.
+$venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (Test-Path $venvPython) { & $venvPython -m backend.server } else { python -m backend.server }

@@ -68,3 +68,22 @@ def require_local_admin(request: Request) -> None:
     except ValueError:
         pass
     raise HTTPException(status_code=403, detail="Admin action allowed from localhost only")
+
+
+def is_local_request(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def require_local_upload(request: Request) -> None:
+    """Uploading from the booth PC itself is always fine. Other devices on the network must use a
+    phone-upload QR code (token, upload count and size limits), unless SEAPP_ALLOW_REMOTE_UPLOAD=1."""
+    if os.environ.get("SEAPP_ALLOW_REMOTE_UPLOAD") == "1" or is_local_request(request):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Chỉ máy trình diễn được tải video trực tiếp. Hãy quét mã QR trên máy trình diễn để gửi từ điện thoại.",
+    )
