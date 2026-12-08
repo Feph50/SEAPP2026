@@ -25,3 +25,9 @@ Important.txt
 
 # Model weights cache (re-downloadable)
 models/
+
+# Server-side caches, tools and logs (deploy/server)
+.cache/
+.tmp/
+.tools/
+logs/
