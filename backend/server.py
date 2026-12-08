@@ -101,10 +101,13 @@ def max_upload_bytes() -> int:
     return max(1, limit_mb) * 1024 * 1024
 
 
-def _get_kf_dir_entries(dir_path: Path) -> set[str]:
-    """Đọc danh sách file trong thư mục keyframe video 1 lần và cache trong RAM (O(1) set lookup)."""
+def _get_kf_dir_entries(dir_path: Path, refresh: bool = False) -> set[str]:
+    """Đọc danh sách file trong thư mục keyframe video 1 lần và cache trong RAM (O(1) set lookup).
+
+    refresh=True đọc lại thư mục: danh sách đã cache có thể thiếu ảnh nếu được đọc lúc video còn đang nạp.
+    """
     with _KF_CACHE_LOCK:
-        entries = _DIR_ENTRIES_CACHE.get(dir_path)
+        entries = None if refresh else _DIR_ENTRIES_CACHE.get(dir_path)
     if entries is not None:
         return entries
 
@@ -727,18 +730,21 @@ class AppServer:
                 if not is_valid_video_id(vid):
                     raise HTTPException(status_code=404, detail="Keyframe image not found")
                 v_dir = safe_join(self.config.keyframes_dir, vid)
-                entries = _get_kf_dir_entries(v_dir)
 
-                target_name = None
-                cand_direct = f"{f_num}.jpg"
-                if cand_direct in entries:
-                    target_name = cand_direct
-                elif f_num.isdigit():
-                    num = int(f_num)
-                    for fmt in (f"{num:03d}.jpg", f"{num:05d}.jpg", f"k_{num:05d}.jpg", f"{num}.jpg"):
-                        if fmt in entries:
-                            target_name = fmt
-                            break
+                def find_name(entries: set[str]) -> Optional[str]:
+                    if f"{f_num}.jpg" in entries:
+                        return f"{f_num}.jpg"
+                    if f_num.isdigit():
+                        num = int(f_num)
+                        for fmt in (f"{num:03d}.jpg", f"{num:05d}.jpg", f"k_{num:05d}.jpg", f"{num}.jpg"):
+                            if fmt in entries:
+                                return fmt
+                    return None
+
+                target_name = find_name(_get_kf_dir_entries(v_dir))
+                if target_name is None:
+                    # The cached listing may predate this keyframe (read while the video was still being ingested).
+                    target_name = find_name(_get_kf_dir_entries(v_dir, refresh=True))
 
                 if target_name is not None:
                     found_path = v_dir / target_name

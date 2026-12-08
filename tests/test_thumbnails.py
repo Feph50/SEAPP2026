@@ -68,3 +68,15 @@ def test_text_is_gzipped_but_video_is_not(tmp_client):
     assert video.status_code == 206
     assert "content-encoding" not in video.headers
     assert len(video.content) == 100
+
+
+def test_keyframe_written_after_first_lookup_is_found(tmp_client):
+    """A video still being ingested is looked up before its keyframes exist; they must show up later."""
+    client, config = tmp_client
+    assert client.get("/thumbnail/L98_V002_1").status_code == 404  # folder not there yet
+    kf_dir = config.keyframes_dir / "L98_V002"
+    kf_dir.mkdir(parents=True)
+    assert client.get("/keyframe/L98_V002_1").status_code == 404  # empty folder gets cached
+    Image.new("RGB", (640, 360), (30, 30, 200)).save(kf_dir / "k_00001.jpg")
+    assert client.get("/keyframe/L98_V002_1").status_code == 200
+    assert client.get("/thumbnail/L98_V002_1").status_code == 200
