@@ -25,10 +25,11 @@ class AppConfig:
     artifacts_dir: Path = field(init=False)
     group_l_artifacts_dir: Path = field(init=False)
     hls_dir: Path = field(init=False)
+    thumbs_dir: Path = field(init=False)
 
     # Milvus settings
-    milvus_host: str = "127.0.0.1"
-    milvus_port: int = 19530
+    milvus_host: str = os.environ.get("MILVUS_HOST", "127.0.0.1")
+    milvus_port: int = int(os.environ.get("MILVUS_PORT", "19530"))
     milvus_collection: str = "seapp_video_moments"
     milvus_index_type: str = "HNSW"  # or IVF_FLAT
     milvus_metric_type: str = "COSINE"  # or IP
@@ -79,6 +80,8 @@ class AppConfig:
         self.artifacts_dir = self.storage_dir / "artifacts"
         self.group_l_artifacts_dir = self.artifacts_dir / "group_l"
         self.hls_dir = self.storage_dir / "hls"
+        # Small JPEG copies of keyframes for result grids (made on first request).
+        self.thumbs_dir = self.storage_dir / "thumbs"
         self.frontend_dir = self.project_root / "frontend"
 
         # Ensure storage subdirectories exist

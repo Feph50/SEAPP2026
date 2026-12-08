@@ -185,3 +185,21 @@ def test_clip_range_is_checked_against_video_length(tmp_path):
     clip = clips.create("V", 2000, 30_000)  # runs past the end -> stops at the end
     assert clip["duration_ms"] == 2000
     assert clip["filename"] == "V_00m02s-00m04s.mp4"
+
+
+def test_public_base_url_uses_tunnel_host(monkeypatch):
+    from backend.share import public_base_url
+
+    monkeypatch.delenv("SEAPP_PUBLIC_URL", raising=False)
+    tunneled = {"host": "abc.trycloudflare.com", "cf-connecting-ip": "203.0.113.7", "x-forwarded-proto": "https"}
+    assert public_base_url(tunneled, 9090) == "https://abc.trycloudflare.com"
+    monkeypatch.setenv("SEAPP_PUBLIC_URL", "http://192.168.1.5:9090/")
+    assert public_base_url(tunneled, 9090) == "http://192.168.1.5:9090"
+
+
+def test_public_base_url_lan_without_proxy(monkeypatch):
+    from backend import share
+
+    monkeypatch.delenv("SEAPP_PUBLIC_URL", raising=False)
+    monkeypatch.setattr(share, "lan_ip", lambda: "192.168.1.9")
+    assert share.public_base_url({"host": "localhost:9090"}, 9090) == "http://192.168.1.9:9090"

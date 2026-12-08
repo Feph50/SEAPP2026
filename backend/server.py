@@ -29,7 +29,7 @@ from .ingestion_pipeline import VideoIngestionPipeline
 from .search_service import SearchService
 from .metrics import get_prometheus_payload, record_search_metrics
 from .lecture import asr_db_path, build_chapters, load_asr_segments, strip_normalized
-from .share import ClipError, ClipService, PhoneUploadError, PhoneUploadSessions, lan_base_url, qr_svg
+from .share import ClipError, ClipService, PhoneUploadError, PhoneUploadSessions, public_base_url, qr_svg
 from .security import (
     escape_milvus_str,
     is_valid_video_id,
@@ -116,6 +116,54 @@ def _get_kf_dir_entries(dir_path: Path) -> set[str]:
     with _KF_CACHE_LOCK:
         _DIR_ENTRIES_CACHE[dir_path] = entries
     return entries
+
+
+_IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+THUMBNAIL_WIDTH = 480
+
+
+def _make_thumbnail(source: Path, target: Path, width: int = THUMBNAIL_WIDTH) -> bool:
+    """Write a small JPEG copy of a keyframe for result grids. Returns False if it could not."""
+    try:
+        from PIL import Image
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(source) as img:
+            img = img.convert("RGB")
+            if img.width > width:
+                img = img.resize((width, max(1, round(img.height * width / img.width))), Image.LANCZOS)
+            tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+            img.save(tmp, "JPEG", quality=82, optimize=True, progressive=True)
+        os.replace(tmp, target)
+        return True
+    except Exception as exc:  # broken image, read-only disk, ...
+        logger.warning("Thumbnail failed for %s: %s", source, exc)
+        return False
+
+
+class _CompressTextMiddleware:
+    """Gzip pages, scripts, styles and API JSON only.
+
+    Starlette's GZipMiddleware alone would also gzip MP4 and HLS segments,
+    which breaks range requests and wastes CPU on data that does not shrink.
+    """
+
+    _SUFFIXES = (".html", ".js", ".css", ".json", ".m3u8", ".svg")
+
+    def __init__(self, app):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024, compresslevel=6)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path == "/" or path.startswith("/api/") or path.endswith(self._SUFFIXES):
+                if not path.startswith("/api/videos/"):
+                    await self.gzip(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
 
 
 def _invalidate_kf_cache(video_id: str, keyframes_dir: Path):
@@ -627,6 +675,7 @@ class AppServer:
 
 
     def _configure_middlewares(self):
+        self.app.add_middleware(_CompressTextMiddleware)
         self.app.add_middleware(
             CORSMiddleware,
             # The UI is served same-origin; only allow explicit extra origins (comma-separated env var).
@@ -664,18 +713,12 @@ class AppServer:
         def silent_sound():
             return Response(status_code=204)
 
-        @self.app.get("/thumbnail/{keyframe_id}")
-        @self.app.get("/keyframe/{keyframe_id}")
-        def serve_keyframe(keyframe_id: str):
+        def resolve_keyframe(keyframe_id: str) -> Path:
             # 1. Instantaneous in-memory path cache lookup (< 0.001ms)
             with _KF_CACHE_LOCK:
                 cached_path = _RESOLVED_KEYFRAME_PATHS.get(keyframe_id)
             if cached_path is not None:
-                return FileResponse(
-                    cached_path,
-                    media_type="image/jpeg",
-                    headers={"Cache-Control": "public, max-age=31536000, immutable"},
-                )
+                return cached_path
 
             # 2. Fast O(1) set lookup in RAM
             parts = keyframe_id.rsplit("_", 1)
@@ -702,13 +745,21 @@ class AppServer:
                     with _KF_CACHE_LOCK:
                         if len(_RESOLVED_KEYFRAME_PATHS) < 100_000:
                             _RESOLVED_KEYFRAME_PATHS[keyframe_id] = found_path
-                    return FileResponse(
-                        found_path,
-                        media_type="image/jpeg",
-                        headers={"Cache-Control": "public, max-age=31536000, immutable"},
-                    )
+                    return found_path
 
             raise HTTPException(status_code=404, detail="Keyframe image not found")
+
+        @self.app.get("/keyframe/{keyframe_id}")
+        def serve_keyframe(keyframe_id: str):
+            return FileResponse(resolve_keyframe(keyframe_id), media_type="image/jpeg", headers=_IMMUTABLE)
+
+        @self.app.get("/thumbnail/{keyframe_id}")
+        def serve_thumbnail(keyframe_id: str):
+            source = resolve_keyframe(keyframe_id)
+            thumb = self.config.thumbs_dir / source.parent.name / source.name
+            if not thumb.exists() and not _make_thumbnail(source, thumb):
+                thumb = source  # could not resize: send the full keyframe
+            return FileResponse(thumb, media_type="image/jpeg", headers=_IMMUTABLE)
 
         @self.app.get("/metrics")
         def get_metrics():
@@ -760,7 +811,7 @@ class AppServer:
 
         # ---------------- Clips: cut and download a part of a video ----------------
         @self.app.post("/api/clips")
-        def create_clip(req: Dict[str, Any]):
+        def create_clip(req: Dict[str, Any], request: Request):
             vid = require_video_id(str(req.get("video_id") or ""))
             try:
                 start_ms, end_ms = int(req.get("start_ms")), int(req.get("end_ms"))
@@ -776,7 +827,7 @@ class AppServer:
                 logger.error("Clip failed for %s: %s", vid, exc)
                 raise HTTPException(status_code=500, detail="Không cắt được clip")
             path = f"/api/clips/{info['clip_id']}"
-            phone_url = f"{lan_base_url(self.config.server_port)}{path}"
+            phone_url = f"{public_base_url(request.headers, self.config.server_port)}{path}"
             return {**info, "download_url": path, "phone_url": phone_url, "qr_svg": qr_svg(phone_url)}
 
         @self.app.get("/api/clips/{clip_id}")
@@ -791,7 +842,7 @@ class AppServer:
         def create_phone_session(request: Request):
             require_local_admin(request)  # only the booth PC can hand out upload QR codes
             session = self.phone_uploads.create()
-            url = f"{lan_base_url(self.config.server_port)}/mobile_upload.html?t={session['token']}"
+            url = f"{public_base_url(request.headers, self.config.server_port)}/mobile_upload.html?t={session['token']}"
             return {**session, "url": url, "qr_svg": qr_svg(url)}
 
         @self.app.delete("/api/phone-upload/{token}")
@@ -1178,6 +1229,7 @@ class AppServer:
 
             # 7. Invalidate keyframe memory cache
             _invalidate_kf_cache(video_id, self.config.keyframes_dir)
+            shutil.rmtree(self.config.thumbs_dir / video_id, ignore_errors=True)
 
             # 8. Remove HLS directory
             hls_dir = self.config.hls_dir / video_id

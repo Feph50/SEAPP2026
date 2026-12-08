@@ -61,16 +61,20 @@ def require_local_admin(request: Request) -> None:
     unless SEAPP_ALLOW_REMOTE_ADMIN=1 is set."""
     if os.environ.get("SEAPP_ALLOW_REMOTE_ADMIN") == "1":
         return
-    host = request.client.host if request.client else ""
-    try:
-        if ipaddress.ip_address(host).is_loopback:
-            return
-    except ValueError:
-        pass
+    if is_local_request(request):
+        return
     raise HTTPException(status_code=403, detail="Admin action allowed from localhost only")
 
 
+# Headers a reverse proxy or tunnel (cloudflared, ngrok, nginx) adds. Such a request reaches the
+# server from 127.0.0.1 but comes from someone on the Internet, so it is never treated as local.
+# A client can add these headers itself, but that only takes rights away from it.
+_PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-real-ip", "forwarded")
+
+
 def is_local_request(request: Request) -> bool:
+    if any(h in request.headers for h in _PROXY_HEADERS):
+        return False
     host = request.client.host if request.client else ""
     try:
         return ipaddress.ip_address(host).is_loopback

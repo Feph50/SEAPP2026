@@ -183,6 +183,37 @@ def test_admin_override_and_id_validation(client, monkeypatch):
     client.server.milvus.delete_video.assert_called_with("L99_FAKE_DOES_NOT_EXIST")
 
 
+def _request(host: str, headers: dict | None = None):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    return Request({"type": "http", "client": (host, 50000), "headers": raw})
+
+
+def test_loopback_without_proxy_headers_is_local():
+    from backend.security import is_local_request
+
+    assert is_local_request(_request("127.0.0.1"))
+    assert is_local_request(_request("::1"))
+    assert not is_local_request(_request("192.168.1.5"))
+
+
+@pytest.mark.parametrize("header", ["Cf-Connecting-Ip", "X-Forwarded-For", "X-Real-Ip", "Forwarded"])
+def test_tunneled_request_is_never_local(header, monkeypatch):
+    """cloudflared/ngrok connect from 127.0.0.1; their visitors must not get booth-PC rights."""
+    from backend.security import is_local_request, require_local_admin, require_local_upload
+
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_ADMIN", raising=False)
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_UPLOAD", raising=False)
+    req = _request("127.0.0.1", {header: "203.0.113.7"})
+    assert not is_local_request(req)
+    with pytest.raises(HTTPException) as exc:
+        require_local_admin(req)
+    assert exc.value.status_code == 403
+    with pytest.raises(HTTPException):
+        require_local_upload(req)
+
+
 def test_cors_not_open_to_any_origin(client):
     res = client.get("/api/health", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in res.headers

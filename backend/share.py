@@ -52,6 +52,20 @@ def lan_base_url(port: int) -> str:
     return override or f"http://{lan_ip()}:{port}"
 
 
+def public_base_url(headers, port: int) -> str:
+    """Address to put in a QR code for this request. Behind a tunnel (cloudflared, ngrok) the LAN IP
+    is unreachable for the visitor, so use the public host they came in on."""
+    override = os.environ.get("SEAPP_PUBLIC_URL", "").strip().rstrip("/")
+    if override:
+        return override
+    host = (headers.get("x-forwarded-host") or headers.get("host") or "").split(",")[0].strip()
+    proxied = any(h in headers for h in ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-proto", "forwarded"))
+    if proxied and host:
+        proto = (headers.get("x-forwarded-proto") or "https").split(",")[0].strip()
+        return f"{proto}://{host}"
+    return lan_base_url(port)
+
+
 def qr_svg(data: str) -> Optional[str]:
     """Inline SVG QR code, or None if the qrcode package is not installed."""
     try:
