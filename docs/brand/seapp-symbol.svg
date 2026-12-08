@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SEAPP">
+  <defs>
+    <path id="ring" d="M21 8 H43 L56 21 V43 L43 56 H21 L8 43 V21 Z"/>
+    <!-- Break in the top-left edge of the lens -->
+    <mask id="gap">
+      <rect width="64" height="64" fill="#fff"/>
+      <path d="M11.5 6.5 L22.5 17.5" stroke="#000" stroke-width="3.6"/>
+    </mask>
+    <!-- Lower-right part of the lens is a darker blue, split on a diagonal -->
+    <clipPath id="shade">
+      <polygon points="64,25 64,64 25,64"/>
+    </clipPath>
+  </defs>
+  <g mask="url(#gap)" fill="none" stroke-linejoin="round">
+    <use href="#ring" stroke="#3b73c8" stroke-width="10"/>
+    <use href="#ring" stroke="#1f4f9c" stroke-width="10" clip-path="url(#shade)"/>
+  </g>
+  <!-- Magnifier handle -->
+  <path d="M47 47 L60 60" stroke="#1f4f9c" stroke-width="6.5"/>
+  <!-- Play chevron -->
+  <path d="M27 22 L36.5 32 L27 42" fill="none" stroke="#3b73c8" stroke-width="6"/>
+</svg>

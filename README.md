@@ -1,3 +1,24 @@
+<p align="center">
+  <img src="docs/brand/seapp-horizontal.svg" alt="SEAPP 2026" width="380">
+</p>
+
+<p align="center">
+  <a href="docs/images/hero.jpg"><img src="docs/images/hero.jpg" alt="SEAPP 2026: tìm đúng khoảnh khắc trong kho video lớn"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/SEAPP-2026-2563eb?style=flat-square" alt="SEAPP 2026">
+  <img src="https://img.shields.io/badge/B%E1%BA%A3ng-App%20%C2%B7%20Web-0f172a?style=flat-square" alt="Bảng App, Web">
+  <img src="https://img.shields.io/badge/SOICT-2026-7c3aed?style=flat-square" alt="SOICT 2026">
+  <br>
+  <img src="https://img.shields.io/badge/Python-3.10-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.10">
+  <img src="https://img.shields.io/badge/FastAPI-009485?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/Milvus-2.4.15-00a1ea?style=flat-square" alt="Milvus 2.4.15">
+  <img src="https://img.shields.io/badge/PyTorch-ee4c2c?style=flat-square&logo=pytorch&logoColor=white" alt="PyTorch">
+  <img src="https://img.shields.io/badge/tests-97%20passed-2e7d32?style=flat-square" alt="97 tests passed">
+  <img src="https://img.shields.io/badge/license-Apache%202.0-475569?style=flat-square" alt="Apache 2.0">
+</p>
+
 # SEAPP 2026: Hệ thống tìm kiếm khoảnh khắc trong video đa phương thức
 
 **Tìm đúng khoảnh khắc trong kho video lớn bằng một câu mô tả tiếng Việt hoặc tiếng Anh**, theo nội dung hình ảnh, chữ xuất hiện trên màn hình (OCR) và lời nói (ASR), rồi mở video tại đúng giây đó.
@@ -7,7 +28,7 @@
 | Chương trình | Phát triển Ứng dụng Sinh viên 2026 (SEAPP 2026), Khoa Công nghệ Phần mềm, Trường ĐH Công nghệ Thông tin, ĐHQG TP.HCM |
 | Bảng | App, sản phẩm web (web-based product) |
 | Bản chạy thử | https://streaming-car-everywhere-constitutional.trycloudflare.com (Cloudflare quick tunnel, địa chỉ đổi mỗi lần khởi động lại) |
-| Nền tảng nghiên cứu | Bài báo SOICT 2026: *Hierarchical OCR Refinement and Object-Grounded Motion Retrieval for Interactive Video Search* |
+| Nền tảng nghiên cứu | Bài báo SOICT 2026: *Contextual OCR Refinement and Object-Grounded Motion-Description Retrieval for Interactive Video Search* |
 | Giấy phép mã nguồn | Apache License 2.0 (xem [LICENSE](LICENSE)); trọng số model theo giấy phép riêng, xem [Thành phần bên thứ ba](#thành-phần-bên-thứ-ba) |
 
 ---
@@ -27,7 +48,46 @@ Kho video ngày càng lớn (bản tin, bài giảng, camera, video mạng xã h
 7. **Điện thoại:** giao diện riêng cho màn hình nhỏ (form tìm kiếm và kết quả tách thành hai màn hình), tải video lên bằng mã QR, cắt clip và gửi sang điện thoại qua mã QR.
 8. **Video bài giảng:** tự tạo mục lục chương theo slide, lời giảng gắn với slide đang hiển thị.
 
+## Giao diện
+
+### Tìm theo hình ảnh
+Câu mô tả tự nhiên *"xe máy trên phố đông"*: MetaCLIP-2 trả về các khung hình khớp nhất trong 50 video, kèm mã video và mốc thời gian.
+
+[![Tìm theo hình ảnh](docs/images/desktop-search-visual.jpg)](docs/images/desktop-search-visual.jpg)
+
+### Tìm theo chữ trên màn hình và theo lời nói
+
+| Chữ trên khung hình (OCR): *"giá xăng"* | Lời nói (ASR): *"tai nạn giao thông"* |
+|---|---|
+| [![Tìm theo chữ](docs/images/desktop-search-ocr.jpg)](docs/images/desktop-search-ocr.jpg) | [![Tìm theo lời nói](docs/images/desktop-search-asr.jpg)](docs/images/desktop-search-asr.jpg) |
+| Khớp dòng chữ chạy trên bản tin, không cần gõ dấu. | Khớp câu nói trong bản ghi lời thoại, kể cả theo nghĩa. |
+
+### Mở video đúng giây
+Trình phát tua đến khoảnh khắc khớp. Bên phải là lời thoại theo thời gian (câu đang phát được tô sáng) và mục lục chương; bên dưới là dải khung hình lân cận, nút cắt clip và tốc độ phát.
+
+[![Trình phát video](docs/images/desktop-player.jpg)](docs/images/desktop-player.jpg)
+
+### Tải video mới
+Kéo thả video, chọn ngôn ngữ giọng nói; video tìm được bằng hình ảnh ngay khi bước MetaCLIP xong. Khách tại triển lãm có thể gửi video từ điện thoại bằng mã QR.
+
+[![Tải video lên](docs/images/desktop-upload.jpg)](docs/images/desktop-upload.jpg)
+
+### Trên điện thoại
+Form tìm kiếm và kết quả là hai màn hình riêng; chạm vào kết quả để mở video đúng giây.
+
+[![Giao diện điện thoại](docs/images/phone-showcase.jpg)](docs/images/phone-showcase.jpg)
+
+### Bộ nhận diện
+Biểu tượng kính lúp bát giác với nút phát ở giữa: *tìm* trong *video*. File gốc dạng SVG trong [`docs/brand`](docs/brand).
+
+[![Logo SEAPP](docs/brand/seapp-preview.png)](docs/brand/seapp-preview.png)
+
 ## Kiến trúc
+
+[![Kiến trúc hệ thống SEAPP](docs/images/fig-architecture.png)](docs/images/fig-architecture.png)
+
+**Hình 1.** Kiến trúc hệ thống: backend FastAPI, pipeline nạp video theo lớp, dịch vụ tìm kiếm đa phương thức và Milvus.
+
 
 ```text
 Trình duyệt (máy tính / điện thoại)
@@ -75,6 +135,7 @@ SEAPP_2026_Website/
 │   ├── logo.svg                                 Logo SEAPP
 │   └── status.html, mobile_upload.html          Trang kiểm tra hệ thống, trang upload qua QR
 ├── deploy/server/              Triển khai trên server Linux có GPU + Cloudflare Tunnel
+├── docs/images, docs/brand     Ảnh chụp giao diện, sơ đồ, logo
 ├── scripts/                    Nạp dữ liệu, tải model, chẩn đoán (seapp_doctor.py)
 ├── tests/                      Kiểm thử pytest
 ├── docker-compose.yml          Milvus cho máy Windows
