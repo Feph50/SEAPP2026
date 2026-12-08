@@ -2039,6 +2039,7 @@ function handleVideoScrubWheel(e) {
 }
 
 let expandBufferHandler = null;
+let nativeHlsErrorHandler = null;
 
 function destroyActiveHls() {
   if (expandBufferHandler) {
@@ -2055,6 +2056,10 @@ function loadVideoSource(videoId, startSeconds = 0) {
   const hlsUrl = `/hls/${encodeURIComponent(videoId)}/playlist.m3u8`;
   const mp4Url = `/videos/${encodeURIComponent(videoId)}.mp4`;
   destroyActiveHls();
+  if (nativeHlsErrorHandler) {
+    els.player.removeEventListener('error', nativeHlsErrorHandler);
+    nativeHlsErrorHandler = null;
+  }
   els.player.removeAttribute('src');
   showError('');
 
@@ -2064,12 +2069,8 @@ function loadVideoSource(videoId, startSeconds = 0) {
     els.player.load();
   };
 
-  if (els.player.canPlayType('application/vnd.apple.mpegurl')) {
-    els.player.src = hlsUrl;
-    els.player.load();
-    return;
-  }
-
+  // hls.js first wherever it works (desktop, Android): some browsers answer "maybe" for native HLS
+  // and then never play. Native HLS only where hls.js cannot run (iPhone/iPad Safari).
   if (window.Hls && window.Hls.isSupported()) {
     const targetStart = Math.max(0, startSeconds);
     let isBufferExpanded = false;
@@ -2116,6 +2117,14 @@ function loadVideoSource(videoId, startSeconds = 0) {
     return;
   }
 
+  if (els.player.canPlayType('application/vnd.apple.mpegurl')) {
+    nativeHlsErrorHandler = fallbackToMp4;
+    els.player.addEventListener('error', fallbackToMp4, { once: true });
+    els.player.src = hlsUrl;
+    els.player.load();
+    return;
+  }
+
   fallbackToMp4();
 }
 
@@ -2128,7 +2137,7 @@ function openResult(item) {
   els.videoModal.hidden = false;
   renderActiveQuery();
   els.player.pause();
-  els.player.poster = `/thumbnail/${item.keyframe_id}`;
+  els.player.poster = `/keyframe/${encodeURIComponent(item.keyframe_id)}`;
   els.player.preload = 'metadata';
   els.player.autoplay = true;
   setVideoRate(els.player.playbackRate || 1);
@@ -3005,6 +3014,34 @@ function renderTemporalResults() {
   els.resultCount.textContent = `${state.results.length} chuỗi`;
 }
 
+// Phone screens show one part at a time: the search form or the results (styled in mobile.css).
+function setPhoneView(view) {
+  const showResults = view === 'results';
+  document.body.classList.toggle('phone-view-results', showResults);
+  document.body.classList.toggle('phone-view-search', !showResults);
+  const toggle = document.getElementById('phoneViewToggle');
+  if (toggle) {
+    const label = showResults ? 'Mở tìm kiếm' : 'Xem kết quả';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  }
+  window.scrollTo({top: 0, left: 0});
+}
+
+setPhoneView('search');
+document.getElementById('phoneViewToggle')?.addEventListener('click', () => {
+  setPhoneView(document.body.classList.contains('phone-view-results') ? 'search' : 'results');
+});
+document.getElementById('phoneSearchBtn')?.addEventListener('click', () => {
+  state.queryMode = 'text';
+  performSearch(state.searchMode === 'temporal' ? state.stages.length - 1 : null);
+});
+
+// Same breakpoint as mobile.css; touch-only devices count as phones too.
+function isPhoneLayout() {
+  return window.matchMedia('(max-width: 760px), (hover: none) and (pointer: coarse)').matches;
+}
+
 function renderResults() {
   els.results.innerHTML = '';
   els.results.classList.remove('temporal-results');
@@ -3076,6 +3113,11 @@ function renderResults() {
       event.stopPropagation();
       const fallbackIndex = state.searchMode === 'multi' ? centerFrameIndex : 0;
       const frameIndex = Number(event.target.closest('[data-result-frame]')?.dataset.resultFrame ?? fallbackIndex);
+      // Phones have no hover button: a tap goes straight to the video at this moment.
+      if (isPhoneLayout()) {
+        openResult(resultFrames[frameIndex] || item);
+        return;
+      }
       openFrameImage(resultFrames[frameIndex] || item);
     };
     card.addEventListener('click', handleCardOpen);
@@ -3580,6 +3622,11 @@ async function performSearch(requestedTemporalStageIndex = null) {
 
     els.searchMeta.textContent = metaParts.join(' · ');
     els.results.scrollTo({top: 0, left: 0, behavior: 'smooth'});
+    // On a phone, swap the search form for the results (the top-left button brings the form back).
+    if (isPhoneLayout()) {
+      document.activeElement?.blur?.();
+      setPhoneView('results');
+    }
     setStatus('Tìm kiếm hoàn tất', 'ok', 'Done');
     setLog(`[SEARCH DONE] Hoàn thành tìm kiếm trong ${Math.round(clientTotalMs)}ms (Server: ${Math.round(backendTotalMs)}ms).\nKết quả: ${payload.results?.length || 0} frames.\nModel: ${modelLabel}\nBackend: ${payload.search_backend || 'Faiss'}`);
   } catch (error) {
