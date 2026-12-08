@@ -1,150 +1,179 @@
-# SEAPP 2026: Multimodal Video Retrieval System
-### *Real-time Video Ingestion, Scene-Text OCR, Multilingual ASR & MetaCLIP-2 Semantic Search*
+# SEAPP 2026: Hệ thống tìm kiếm khoảnh khắc trong video đa phương thức
 
-Dự án phát triển cho **Cuộc thi Triển lãm Ứng dụng SEAPP 2026 (UIT)**, kế thừa nền tảng nghiên cứu từ bài báo khoa học SOICT 2026: *"Hierarchical OCR Refinement and Object-Grounded Motion Retrieval for Interactive Video Search"*.
+**Tìm đúng khoảnh khắc trong kho video lớn bằng một câu mô tả tiếng Việt hoặc tiếng Anh**, theo nội dung hình ảnh, chữ xuất hiện trên màn hình (OCR) và lời nói (ASR), rồi mở video tại đúng giây đó.
 
----
-
-## 🌟 Tính năng Cốt lõi
-1. **Real-time Video Ingestion Pipeline (Upload -> tìm kiếm được ngay khi xử lý xong)**:
-   - Người dùng tải lên bất kỳ video nào (`.mp4`, `.mov`, `.mkv`).
-   - Tự động phân tách cảnh & trích xuất keyframe chất lượng cao bằng **OmniShotCut**.
-   - Bóc tách giọng nói tiếng Việt / tiếng Anh bằng **ChunkFormer ASR** (`khanhld/chunkformer-ctc-large-vie` & `khanhld/chunkformer-large-en-libri-960h`).
-   - Nhận diện văn bản trên khung hình bằng **PP-OCRv6 Safetensors** (`PaddlePaddle/PP-OCRv6_medium`).
-   - Tính toán vector đặc trưng hình ảnh bằng **MetaCLIP-2** (`facebook/metaclip-2-worldwide-b16-384`).
-   - Nạp dữ liệu vào **Milvus Standalone** theo thời gian thực kèm thanh tiến trình trực quan (**Live Stepper**).
-2. **Truy vấn Đa phương thức (Multimodal Retrieval)**:
-   - Tìm kiếm theo nội dung hình ảnh (Visual Semantic).
-   - Tìm kiếm theo chữ xuất hiện trên video (Scene-text OCR).
-   - Tìm kiếm theo lời nói / giọng nói (ASR Voiceover).
-   - Dung hợp đa phương thức: trung bình điều hòa có trọng số giữa điểm hình ảnh và OCR, cộng thêm điểm ASR theo trọng số. Mặc định Text 100 · OCR 50 · ASR 50; chỉ các ô có nhập câu tìm mới chia điểm (dùng riêng một ô = 100%, cả ba ô = 50% / 25% / 25%). Điểm hình ảnh được quy về thang của lần tìm (khung khớp nhất = 1,0) để không bị kết quả khớp từ khóa lấn át. Ba nhánh hình / OCR / ASR chạy song song.
-   - Tìm kiếm chữ (OCR/ASR) không phân biệt hoa thường và không cần gõ dấu ("ha noi" khớp "Hà Nội").
-   - **Tìm theo nghĩa** cho chữ và lời nói bằng `intfloat/multilingual-e5-base`: gõ "kẻ gian lẻn vào cửa hàng" ra câu "sau khi lẻn vào bên trong tiệm…". Khớp từ khóa chính xác vẫn được xếp trên cùng.
-3. **Định vị & Nhảy mốc thời gian Video (Jump-to-Second Player)**:
-   - Kết quả trả về chính xác mốc phút:giây (`MM:SS`).
-   - Bấm vào kết quả để mở video player tự động tua đến đúng khoảnh khắc đó.
+| | |
+|---|---|
+| Chương trình | Phát triển Ứng dụng Sinh viên 2026 (SEAPP 2026), Khoa Công nghệ Phần mềm, Trường ĐH Công nghệ Thông tin, ĐHQG TP.HCM |
+| Bảng | App, sản phẩm web (web-based product) |
+| Bản chạy thử | https://streaming-car-everywhere-constitutional.trycloudflare.com (Cloudflare quick tunnel, địa chỉ đổi mỗi lần khởi động lại) |
+| Nền tảng nghiên cứu | Bài báo SOICT 2026: *Hierarchical OCR Refinement and Object-Grounded Motion Retrieval for Interactive Video Search* |
+| Giấy phép mã nguồn | Apache License 2.0 (xem [LICENSE](LICENSE)); trọng số model theo giấy phép riêng, xem [Thành phần bên thứ ba](#thành-phần-bên-thứ-ba) |
 
 ---
 
-## 📁 Cấu trúc Mã nguồn (Thiết kế OOP Tối giản)
+## Bài toán
+
+Kho video ngày càng lớn (bản tin, bài giảng, camera, video mạng xã hội), nhưng việc tìm lại một khoảnh khắc cụ thể vẫn chủ yếu là tua và xem thủ công. SEAPP cho phép người dùng (sinh viên, giảng viên, nhà báo, người làm nội dung) mô tả điều mình nhớ, ví dụ *"xe máy trên phố đông"*, *chữ "giá xăng"* hoặc *lời nói "tai nạn giao thông"*, và nhận về các khung hình khớp nhất kèm mốc thời gian chính xác.
+
+## Tính năng chính
+
+1. **Tìm theo hình ảnh** bằng câu mô tả tự nhiên tiếng Việt/tiếng Anh (MetaCLIP-2).
+2. **Tìm theo chữ trên khung hình** (PP-OCRv6), không phân biệt hoa thường, không cần gõ dấu.
+3. **Tìm theo lời nói** (ChunkFormer ASR tiếng Việt và tiếng Anh), kể cả **tìm theo nghĩa** bằng multilingual-E5.
+4. **Dung hợp đa phương thức:** kết hợp điểm hình ảnh, chữ và lời nói để xếp hạng; ba nhánh chạy song song.
+5. **Mở video đúng giây:** trình phát HLS tua đến khoảnh khắc khớp, kèm dải khung hình lân cận và lời thoại.
+6. **Tải video mới và tìm được ngay:** video tìm được bằng hình ảnh ngay sau bước MetaCLIP, OCR và ASR được bổ sung sau; tiến trình hiển thị trực tiếp.
+7. **Điện thoại:** giao diện riêng cho màn hình nhỏ (form tìm kiếm và kết quả tách thành hai màn hình), tải video lên bằng mã QR, cắt clip và gửi sang điện thoại qua mã QR.
+8. **Video bài giảng:** tự tạo mục lục chương theo slide, lời giảng gắn với slide đang hiển thị.
+
+## Kiến trúc
 
 ```text
-D:\SEAPP_2026_Website\
-├── docker-compose.yml          # Milvus Standalone (etcd, minio, milvus v2.4.15)
-├── setup.ps1                   # Cài đặt máy mới (venv, thư viện ghim phiên bản, model)
-├── start_app.ps1               # Script khởi động Milvus & FastAPI Backend
-├── stop_app.ps1                # Tắt an toàn (flush Milvus rồi dừng container)
-├── backend\                    # Thư mục backend phẳng duy nhất (Chuẩn OOP)
-│   ├── config.py               # Class AppConfig (Cấu hình hệ thống & đường dẫn)
-│   ├── milvus_manager.py       # Class MilvusManager (Quản lý collection & HNSW search)
-│   ├── embedder.py             # Class MetaClipEmbedder (Encode text & batch frames)
-│   ├── ocr_engine.py           # Class PPOCREngine (PP-OCRv6 det & rec safetensors)
-│   ├── asr_engine.py           # Class ChunkFormerASR (Hỗ trợ model VI & EN)
-│   ├── keyframe_extractor.py   # Class KeyframeExtractor (OmniShotCut streaming)
-│   ├── ingestion_pipeline.py   # Class VideoIngestionPipeline (Điều phối upload realtime)
-│   ├── search_service.py       # Class SearchService (Dung hợp điểm Harmonic + ASR)
-│   └── server.py               # Class AppServer (FastAPI, SSE progress, video stream)
-├── frontend\                   # Kế thừa frontend Prometheus + Bổ sung UI Upload & Progress
-│   ├── index.html              # Giao diện chính (giữ nguyên bảng query đa phương thức)
-│   ├── seapp_extension.css     # CSS cho Upload Modal, Stepper, Milvus Status
-│   └── seapp_extension.js      # JS xử lý upload, progress polling, jump-to-timestamp
-├── storage\                    # Nơi lưu trữ dữ liệu cục bộ (100% bên trong SEAPP_2026_Website)
-│   ├── artifacts\              # Kho dữ liệu precomputed dành riêng cho SEAPP
-│   │   └── group_l\            # 37,805 vector MetaCLIP-2, records, OCR, ASR cho 50 video đại diện (L21..L30)
-│   ├── videos\                 # File video người dùng tải lên
-│   ├── keyframes\              # Thư mục frames (37,805 ảnh keyframe của 50 video đã trích xuất, ts_ms.npy)
-│   └── audio\                  # File audio wav và transcript
-└── scripts\
-    └── seed_group_l.py         # Nạp kho dữ liệu 50 Video L (37,805 frame) vào Milvus
+Trình duyệt (máy tính / điện thoại)
+   │  HTML/CSS/JS thuần, hls.js
+   ▼
+FastAPI backend (backend/server.py, cổng 9090)
+   ├─ Nạp video: OmniShotCut (cắt cảnh, keyframe) → MetaCLIP-2 → ChunkFormer ASR ∥ PP-OCRv6 → E5
+   ├─ Tìm kiếm: SearchService dung hợp điểm hình ảnh + OCR + ASR
+   ├─ Phát video: HLS tạo khi cần (ffmpeg -c copy), ảnh thu nhỏ 480 px có cache
+   └─ Chia sẻ: cắt clip, mã QR, upload từ điện thoại
+   ▼
+Milvus 2.4.15 (etcd + MinIO + standalone)
+   ├─ seapp_video_moments : vector hình MetaCLIP-2, 512 chiều
+   └─ seapp_text_units    : vector chữ/lời nói E5, 768 chiều
+```
+
+Bộ dữ liệu trình diễn (Group L): 50 video, 37.805 keyframe, đã tính sẵn vector, OCR và ASR (`storage/artifacts/group_l`).
+
+**Tài nguyên đo được** trên RTX 2080 Ti 11 GB: khoảng 1,9 GB VRAM sau khi nạp đủ model, đỉnh khoảng 5,4 GB khi xử lý video mới, khoảng 2,6 GB khi nghỉ.
+
+---
+
+## Cấu trúc mã nguồn
+
+```text
+SEAPP_2026_Website/
+├── backend/
+│   ├── config.py               AppConfig: đường dẫn, Milvus, model
+│   ├── server.py               AppServer: API FastAPI, upload, tìm kiếm, HLS, ảnh thu nhỏ
+│   ├── search_service.py       Dung hợp điểm hình ảnh / OCR / ASR
+│   ├── ingestion_pipeline.py   Nạp video theo lớp
+│   ├── milvus_manager.py       Quản lý collection và truy vấn Milvus
+│   ├── embedder.py             MetaCLIP-2
+│   ├── text_embedder.py        multilingual-E5 (tìm theo nghĩa)
+│   ├── ocr_engine.py           PP-OCRv6
+│   ├── asr_engine.py           ChunkFormer ASR
+│   ├── keyframe_extractor.py   OmniShotCut
+│   ├── lecture.py              Mục lục chương cho video bài giảng
+│   ├── share.py                Cắt clip, mã QR, upload từ điện thoại, URL công khai
+│   └── security.py             Kiểm tra đầu vào, phân quyền máy chủ / khách
+├── frontend/
+│   ├── index.html, app.js, styles.css           Giao diện chính
+│   ├── seapp_extension.js / .css                Upload, tiến trình, trạng thái Milvus
+│   ├── mobile.css                               Giao diện điện thoại (≤ 760 px)
+│   ├── logo.svg                                 Logo SEAPP
+│   └── status.html, mobile_upload.html          Trang kiểm tra hệ thống, trang upload qua QR
+├── deploy/server/              Triển khai trên server Linux có GPU + Cloudflare Tunnel
+├── scripts/                    Nạp dữ liệu, tải model, chẩn đoán (seapp_doctor.py)
+├── tests/                      Kiểm thử pytest
+├── docker-compose.yml          Milvus cho máy Windows
+├── setup.ps1, start_app.ps1, stop_app.ps1      Cài đặt và chạy trên Windows
+├── requirements.txt, requirements.lock.txt     Thư viện ghim phiên bản
+└── storage/                    Dữ liệu (không đưa lên git): video, keyframe, HLS, artifacts
 ```
 
 ---
 
-## 🧰 Cài đặt trên máy mới
+## Cài đặt và chạy trên Windows
 
-Yêu cầu: Windows, Python 3.10, FFmpeg, Docker Desktop, GPU NVIDIA (khuyến nghị, ≥ 4 GB VRAM).
+Yêu cầu: Windows, Python 3.10, FFmpeg, Docker Desktop, GPU NVIDIA (khuyến nghị, từ 4 GB VRAM).
 
 ```powershell
-.\setup.ps1                 # tạo .venv, cài thư viện đúng phiên bản (requirements.lock.txt), tải model (~3,7 GB)
+.\setup.ps1                 # tạo .venv, cài thư viện đúng phiên bản, tải model (~3,7 GB)
 .\setup.ps1 -SkipModels     # nếu đã chép sẵn thư mục models\ từ máy khác
 .\setup.ps1 -CpuOnly        # máy không có GPU NVIDIA (chậm hơn nhiều)
 ```
 
-- Mọi thư viện được ghim phiên bản chính xác (`requirements.txt` cho thư viện chính, `requirements.lock.txt` cho cả thư viện gián tiếp). Không dùng `pip install` tự do để tránh lệch phiên bản.
-- Trọng số model nằm trong `models\huggingface` (nằm trong thư mục dự án, không ghi vào ổ C). Đặt biến môi trường `HF_HOME` để dùng thư mục khác. Kiểm tra: `python scripts/download_models.py --check`.
-- `.\start_app.ps1` tự dùng `.venv`; tắt an toàn bằng `.\stop_app.ps1` (ghi dữ liệu Milvus xuống đĩa rồi dừng container). **Luôn tắt bằng `stop_app.ps1` trước khi rút USB hoặc tắt máy.**
-- Upload video trực tiếp chỉ cho phép từ chính máy chạy server. Thiết bị khác trong mạng gửi video bằng mã QR (có giới hạn thời gian, số lượt, dung lượng). Đặt `SEAPP_ALLOW_REMOTE_UPLOAD=1` nếu cố ý mở upload cho cả mạng.
-- Milvus có `restart: unless-stopped`: Docker Desktop mở lên là Milvus tự chạy lại.
+- Mọi thư viện được ghim phiên bản (`requirements.txt` cho thư viện chính, `requirements.lock.txt` cho cả thư viện gián tiếp).
+- Trọng số model nằm trong `models\huggingface`. Đặt `HF_HOME` để dùng thư mục khác. Kiểm tra: `python scripts/download_models.py --check`.
 
-## 🚀 Hướng dẫn Chạy Hệ thống
+**Nạp bộ dữ liệu trình diễn** (chạy một lần, khi Milvus đã chạy):
 
-### 1. Khởi động Cơ sở dữ liệu Milvus
-Mở PowerShell và chạy:
 ```powershell
 docker compose up -d
-```
-Kiểm tra trạng thái Milvus:
-```powershell
-docker compose ps
+python scripts\seed_group_l.py            # 37.805 khung hình của 50 video Group L
+python scripts\index_text_units.py        # chỉ mục tìm theo nghĩa cho OCR/ASR (1–2 phút)
 ```
 
-### 2. Nạp dữ liệu Video L có sẵn vào Milvus (Chỉ cần chạy 1 lần)
-> Script seed không tự xóa dữ liệu cũ. Nếu collection đã có dữ liệu, reset trước (từ chính máy chạy server):
-> `Invoke-RestMethod -Method Post http://localhost:9090/api/admin/reset_database`, rồi mới seed lại.
+Seed không tự xóa dữ liệu cũ. Muốn nạp lại thì reset trước (từ chính máy chạy server): `Invoke-RestMethod -Method Post http://localhost:9090/api/admin/reset_database`.
 
-Để nạp thử 1,000 frames (kiểm thử nhanh trong 5 giây):
-```powershell
-python scripts\seed_group_l.py --limit 1000
-```
-Để nạp toàn bộ 37,805 frames của Group L (50 video):
-```powershell
-python scripts\seed_group_l.py
-```
+**Chạy ứng dụng:**
 
-Sau đó nạp chỉ mục tìm theo nghĩa cho chữ và lời nói (khoảng 1–2 phút, chạy lại được nhiều lần):
 ```powershell
-python scripts\index_text_units.py
-```
-Video upload mới được tự động nạp chỉ mục này, không cần chạy lại script.
-
-### 3. Khởi chạy Ứng dụng Web
-Chạy file script khởi động (bật Milvus, chờ Milvus sẵn sàng, chạy backend, tự mở trình duyệt khi model đã nạp xong):
-```powershell
-.\start_app.ps1           # mở trình duyệt thường
+.\start_app.ps1           # bật Milvus, chạy backend, mở trình duyệt khi model đã nạp xong
 .\start_app.ps1 -Kiosk    # mở Edge toàn màn hình cho gian triển lãm
+.\stop_app.ps1            # tắt an toàn: ghi dữ liệu Milvus xuống đĩa rồi dừng container
 ```
-Trang kiểm tra trước khi demo: **`http://localhost:9090/status.html`** (Milvus, GPU, FFmpeg, ổ đĩa).
-Hoặc chạy trực tiếp server:
-```powershell
-python -m backend.server
+
+Giao diện: `http://localhost:9090`. Trang kiểm tra trước khi trình diễn: `http://localhost:9090/status.html` (Milvus, GPU, FFmpeg, ổ đĩa).
+
+## Triển khai trên server Linux
+
+Thư mục [`deploy/server`](deploy/server) chạy hệ thống trên một server Linux có GPU và công khai ra Internet bằng Cloudflare quick tunnel (không cần tài khoản). Mọi thứ (môi trường Python, model, cache, dữ liệu Milvus) nằm trong thư mục dự án; nên đặt dự án trên ổ cục bộ (SSD/RAID) thay vì ổ mạng để đọc keyframe và video nhanh.
+
+**Chuẩn bị một lần:**
+
+```bash
+python3.10 -m venv .venv && source deploy/server/env.sh
+pip install --no-deps -r requirements.lock.txt      # torch theo bản CUDA của server
+python scripts/download_models.py                   # hoặc chép thư mục models/ sang
+# ffmpeg/ffprobe và cloudflared (bản tĩnh) đặt vào .venv/bin
 ```
-Mở trình duyệt truy cập: **`http://localhost:9090`**
+
+**Chạy** (ba terminal, ví dụ ba cửa sổ tmux; dừng bằng Ctrl+C theo thứ tự 3 → 2 → 1):
+
+```bash
+# 1. Milvus
+docker compose -f deploy/server/docker-compose.milvus.yml up
+# 2. Backend (khi Milvus đã sẵn sàng)
+bash deploy/server/run_backend.sh
+# 3. Link công khai (khi backend báo "Uvicorn running on http://0.0.0.0:9090")
+bash deploy/server/run_tunnel.sh
+```
+
+- Lần đầu: nạp bộ dữ liệu trình diễn bằng `seed_group_l.py` và `index_text_units.py` như trên (sau khi `source deploy/server/env.sh` và đặt `MILVUS_HOST`).
+- Nếu backend chạy trong một container khác (không chạy thẳng trên host), nối container đó vào network của Milvus một lần: `docker network connect seapp_default <container>`, rồi chạy bước 2 và 3 bên trong container.
+- `run_backend.sh` bật `SEAPP_ALLOW_REMOTE_UPLOAD=1` để khách có link được tải video lên; xóa video và reset dữ liệu vẫn chỉ làm được từ chính server.
+- Kiểm tra nhanh: `bash deploy/server/status.sh`.
+
+## Cách sử dụng
+
+- **Máy tính:** nhập câu mô tả vào *Text Query*, chữ cần tìm vào *OCR Query*, lời nói vào *ASR Query* (dùng một hoặc nhiều ô), nhấn Enter. Bấm vào kết quả để mở video đúng giây. Hàng nút **Thử ngay** có sẵn câu hỏi mẫu.
+- **Điện thoại:** nhập câu tìm rồi bấm **Tìm kiếm**; màn hình chuyển sang danh sách kết quả. Nút ở góc trên bên trái để quay lại form tìm kiếm.
+- **Tải video lên:** nút **Upload Video**, chọn ngôn ngữ giọng nói, theo dõi tiến trình; video tìm được ngay khi bước hình ảnh xong.
+
+## Kịch bản trình diễn tại triển lãm
+
+1. Tìm trên kho Group L bằng các câu tiếng Việt theo hình ảnh, chữ và lời nói; mở kết quả để video tua đúng giây.
+2. Khách quét mã QR, tải video từ điện thoại; tiến trình chạy trên cả điện thoại và màn hình trình diễn.
+3. Ngay khi xử lý xong, tìm một chi tiết vừa xuất hiện trong video đó.
+4. Cắt một đoạn clip và gửi sang điện thoại của khách bằng mã QR.
 
 ---
 
-## 💡 Kịch bản Demo tại Triển lãm SEAPP 2026
-1. **Tìm kiếm trên kho video có sẵn (Group L)**:
-   - Thử các câu truy vấn phức tạp bằng tiếng Việt (Visual, OCR, ASR).
-   - Bấm vào thẻ kết quả để trình phát video tua đến đúng giây đó.
-2. **Demo Upload Video mới thời gian thực**:
-   - Bấm nút **"Upload Video"** ở góc trên thanh Topbar.
-   - Kéo thả 1 video mới bất kỳ (bản tin, bài giảng, clip ngắn).
-   - Chọn ngôn ngữ giọng nói: Tiếng Việt hoặc Tiếng Anh.
-   - Bấm **"Bắt đầu Xử lý"** $\rightarrow$ Thanh **Live Stepper** chạy từng bước từ 0% đến 100% (cắt frame, ASR, OCR, MetaCLIP, lưu vào Milvus).
-   - Ngay sau khi hoàn tất, gõ từ khóa vừa xuất hiện trong video đó để tìm kiếm ngay lập tức!
-
----
-
-## 🎛️ Chế độ hiển thị
+## Chế độ hiển thị
 - **Chế độ demo (mặc định):** ẩn các công cụ dành cho thi đấu (Note đồng bộ đội, Log), hiện hàng nút **"Thử ngay"** với câu hỏi mẫu cho khách tham quan.
 - **Chế độ đầy đủ:** mở `http://localhost:9090/?full=1` (trình duyệt sẽ nhớ). Quay lại chế độ demo bằng `?full=0`.
 
-## 🔒 Bảo mật & cấu hình
+## Bảo mật và cấu hình
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `SEAPP_ALLOW_REMOTE_ADMIN` | (tắt) | Đặt `1` để cho phép xóa video / reset database từ máy khác trong mạng LAN. Mặc định chỉ máy chạy server được làm. |
 | `SEAPP_ALLOW_REMOTE_UPLOAD` | (tắt) | Đặt `1` để cho phép upload video trực tiếp từ thiết bị khác trong mạng (mặc định chỉ máy chạy server; điện thoại dùng mã QR). |
 | `HF_HOME` | `models\huggingface` | Thư mục chứa trọng số model. |
+| `MILVUS_HOST` / `MILVUS_PORT` | `127.0.0.1` / `19530` | Địa chỉ Milvus. Trên server Linux, `run_backend.sh` đặt `<SEAPP_STACK>-milvus`. |
+| `SEAPP_STACK` | `seapp` | Tiền tố tên project, container và network Docker của Milvus trên server Linux. |
 | `SEAPP_CORS_ORIGINS` | (rỗng) | Danh sách origin được gọi API từ trang khác, phân tách bằng dấu phẩy. Giao diện chạy cùng địa chỉ server nên không cần đặt. |
 | `SEAPP_MAX_UPLOAD_MB` | `2048` | Dung lượng tối đa của một video tải lên. |
 | `SEAPP_SEMANTIC_TEXT` | `1` | `0` để tắt tìm theo nghĩa cho OCR/ASR (không nạp model văn bản, tiết kiệm ~540 MB VRAM). |
@@ -156,22 +185,24 @@ Mở trình duyệt truy cập: **`http://localhost:9090`**
 | `SEAPP_MAX_CLIP_SECONDS` | `180` | Độ dài tối đa của một đoạn clip cắt ra. |
 | `SEAPP_PHONE_UPLOAD_MB` / `SEAPP_PHONE_UPLOAD_MAX` / `SEAPP_PHONE_UPLOAD_TTL_MIN` | `500` / `3` / `30` | Giới hạn của mỗi mã QR upload: dung lượng mỗi video, số video, số phút hiệu lực. |
 
+- Yêu cầu đi qua proxy hoặc tunnel (có header `Cf-Connecting-Ip`, `X-Forwarded-For`, `X-Real-Ip` hoặc `Forwarded`) không bao giờ được coi là "từ chính máy chủ", nên khách truy cập qua link công khai không thể xóa video hay reset dữ liệu.
 - `video_id` chỉ gồm chữ, số, `_`, `-`, `.`; tên file tải lên được làm sạch tự động. Upload trùng tên sẽ tự thêm hậu tố `_2`, `_3`... thay vì ghi đè.
 - Mỗi lần chỉ xử lý một video; video tải lên sau sẽ chờ trong hàng đợi.
 
-## 📱 Cắt clip & quét QR
+## Cắt clip và quét mã QR
 
 - **Cắt clip:** trong trình phát video, bấm **Cắt clip**, chọn điểm đầu/cuối (mặc định 30 giây quanh thời điểm đang xem, nút *Lấy hiện tại* để đặt nhanh). **Tải về máy** tải file MP4; **Gửi sang điện thoại** hiện mã QR để quét và tải đoạn clip về điện thoại. Clip được mã hóa lại (H.264/AAC) nên bắt đầu đúng giây đã chọn; đoạn 30 giây 720p cắt mất khoảng 4 giây. Link clip là mã ngẫu nhiên, tự xóa sau 1 giờ.
+- Khi truy cập qua tunnel, link QR dùng đúng tên miền công khai của tunnel thay vì IP LAN.
 - **Upload từ điện thoại:** trong *Quản lý Video → Tải lên*, bấm **Tải lên từ điện thoại (quét QR)**. Khách quét mã, chọn hoặc quay video rồi gửi; tiến trình hiện trên cả điện thoại và máy trình diễn. Chỉ máy chạy server mới tạo được mã QR; mỗi mã mặc định có hiệu lực 30 phút, tối đa 3 video, 500 MB mỗi video, và có thể tắt ngay bằng nút **Tắt mã QR**.
-- Điện thoại phải **dùng chung mạng Wi-Fi** với máy trình diễn. Nếu điện thoại không mở được link, kiểm tra Windows Firewall đã cho phép Python nhận kết nối ở cổng 9090 (mạng Private).
+- Khi chạy trong mạng LAN (không qua tunnel), điện thoại phải **dùng chung mạng Wi-Fi** với máy trình diễn. Nếu điện thoại không mở được link, kiểm tra Windows Firewall đã cho phép Python nhận kết nối ở cổng 9090 (mạng Private).
 
-## 🧪 Kiểm thử
+## Kiểm thử
 ```powershell
 python -m pytest -q
 python scripts\seapp_doctor.py
 ```
 
-## 🎓 Dùng cho video bài giảng
+## Video bài giảng
 - **Lời giảng gắn theo slide:** khi nạp video, mỗi câu nói được gắn với slide đang hiện trên màn hình trong suốt thời gian slide đó tồn tại (không chỉ ±1 giây quanh keyframe), nên tìm theo lời giảng vẫn ra đúng slide dù thầy nói giữa chừng.
 - **Nhảy đúng giây câu nói:** kết quả tìm theo ASR mở video tại đúng câu chứa cụm từ (tìm không dấu vẫn được), thay vì đầu slide.
 - **Mục lục tự động:** trong trình phát, tab **Mục lục** chia video thành các chương theo lúc chữ trên màn hình đổi (slide mới); tên chương lấy từ dòng tiêu đề slide, nếu không có chữ thì lấy câu nói đầu chương (in nghiêng). API: `GET /api/videos/{video_id}/chapters`.
@@ -179,7 +210,7 @@ python scripts\seapp_doctor.py
 
 > Video đã nạp trước thay đổi này cần nạp lại để có cách gắn lời giảng theo slide.
 
-## ⚡ Nạp video theo lớp
+## Nạp video theo lớp
 Video tải lên **tìm được bằng hình ảnh ngay sau bước MetaCLIP**, không phải chờ hết pipeline:
 1. Cắt cảnh, trích keyframe (âm thanh được tách song song bằng ffmpeg).
 2. Tính vector MetaCLIP-2 và ghi ngay vào Milvus → **đã tìm được bằng hình**, giao diện báo ngay.
@@ -188,3 +219,18 @@ Video tải lên **tìm được bằng hình ảnh ngay sau bước MetaCLIP**,
 5. Ghi bản đầy đủ (kèm chữ và lời nói) rồi xóa bản chỉ có hình, video không lúc nào biến mất khỏi kết quả tìm.
 
 Thời gian từng bước được lưu trong `storage/videos/<video_id>_manifest.json` (`step_seconds`, `time_to_searchable_seconds`), dùng để lấy số liệu cho poster.
+
+## Thành phần bên thứ ba
+
+| Thành phần | Vai trò | Nguồn |
+|---|---|---|
+| MetaCLIP-2 (`facebook/metaclip-2-worldwide-b16-384`) | Vector hình ảnh | Hugging Face model card |
+| PP-OCRv6 (`PaddlePaddle/PP-OCRv6_medium_*_safetensors`) | Nhận dạng chữ | Hugging Face model card |
+| ChunkFormer (`khanhld/chunkformer-ctc-large-vie`, `khanhld/chunkformer-large-en-libri-960h`) | Nhận dạng giọng nói | Hugging Face, giấy phép CC BY-NC 4.0 (phi thương mại) |
+| multilingual-E5 (`intfloat/multilingual-e5-base`) | Tìm theo nghĩa | Hugging Face model card |
+| OmniShotCut (`uva-cv-lab/OmniShotCut`) | Cắt cảnh, trích keyframe | Hugging Face model card |
+| Milvus 2.4.15 | Cơ sở dữ liệu vector | milvus.io |
+| hls.js, Lucide | Phát HLS, biểu tượng | `frontend/vendor` (Lucide: ISC) |
+| FFmpeg | Tách âm thanh, HLS, cắt clip | ffmpeg.org |
+
+Trọng số model không nằm trong repo; `scripts/download_models.py` tải đúng phiên bản đã dùng. Người dùng tuân theo giấy phép của từng model, đặc biệt ChunkFormer chỉ dùng cho mục đích phi thương mại.
