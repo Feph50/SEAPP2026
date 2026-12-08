@@ -62,7 +62,7 @@ MAX_TOP_K = 1000  # Milvus caps a search at 16384 hits; the service asks for 2 x
 
 
 def system_checks(config: AppConfig, milvus_ok: bool, milvus_stats: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Readiness checklist shown on /status.html before a demo."""
+    """Readiness checklist returned by /api/health before a demo."""
     import torch
 
     checks: List[Dict[str, Any]] = []
@@ -82,7 +82,7 @@ def system_checks(config: AppConfig, milvus_ok: bool, milvus_stats: Dict[str, An
     else:
         checks.append({"name": "GPU", "ok": False, "detail": "Không có CUDA, đang chạy CPU (upload sẽ rất chậm)"})
     ffmpeg_path = shutil.which("ffmpeg")
-    checks.append({"name": "FFmpeg", "ok": bool(ffmpeg_path), "detail": ffmpeg_path or "Không tìm thấy ffmpeg trong PATH"})
+    checks.append({"name": "FFmpeg", "ok": bool(ffmpeg_path), "detail": "Có sẵn" if ffmpeg_path else "Không tìm thấy ffmpeg trong PATH"})
     disk = shutil.disk_usage(config.storage_dir)
     checks.append({
         "name": "Ổ đĩa",
@@ -837,17 +837,19 @@ class AppServer:
                 raise HTTPException(status_code=404, detail="Clip đã hết hạn hoặc không tồn tại")
             return FileResponse(meta["path"], media_type="video/mp4", filename=meta["filename"])
 
-        # ---------------- Phone upload over QR (same Wi-Fi) ----------------
+        # ---------------- Phone upload over QR ----------------
+        # Whoever may upload directly may also hand out an upload QR: the booth PC always, and
+        # everyone when SEAPP_ALLOW_REMOTE_UPLOAD=1 (public demo behind a tunnel).
         @self.app.post("/api/phone-upload/session")
         def create_phone_session(request: Request):
-            require_local_admin(request)  # only the booth PC can hand out upload QR codes
+            require_local_upload(request)
             session = self.phone_uploads.create()
             url = f"{public_base_url(request.headers, self.config.server_port)}/mobile_upload.html?t={session['token']}"
             return {**session, "url": url, "qr_svg": qr_svg(url)}
 
         @self.app.delete("/api/phone-upload/{token}")
         def revoke_phone_session(token: str, request: Request):
-            require_local_admin(request)
+            require_local_upload(request)
             self.phone_uploads.revoke(token)
             return {"status": "ok"}
 

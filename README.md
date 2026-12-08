@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/FastAPI-009485?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
   <img src="https://img.shields.io/badge/Milvus-2.4.15-00a1ea?style=flat-square" alt="Milvus 2.4.15">
   <img src="https://img.shields.io/badge/PyTorch-ee4c2c?style=flat-square&logo=pytorch&logoColor=white" alt="PyTorch">
-  <img src="https://img.shields.io/badge/tests-97%20passed-2e7d32?style=flat-square" alt="97 tests passed">
+  <img src="https://img.shields.io/badge/tests-98%20passed-2e7d32?style=flat-square" alt="98 tests passed">
   <img src="https://img.shields.io/badge/license-Apache%202.0-475569?style=flat-square" alt="Apache 2.0">
 </p>
 
@@ -82,6 +82,77 @@ Biểu tượng kính lúp bát giác với nút phát ở giữa: *tìm* trong 
 
 [![Logo SEAPP](docs/brand/seapp-preview.png)](docs/brand/seapp-preview.png)
 
+## Danh sách chức năng đầy đủ
+
+### 1. Tìm kiếm
+| Chức năng | Cách dùng |
+|---|---|
+| Tìm theo mô tả hình ảnh | Ô *Text Query*, câu tiếng Việt hoặc tiếng Anh. MetaCLIP-2 so khớp câu với từng keyframe. |
+| Tìm theo chữ trên khung hình | Ô *OCR Query*. Khớp từ khóa không dấu, không phân biệt hoa thường, kèm tìm theo nghĩa (multilingual-E5). |
+| Tìm theo lời nói | Ô *ASR Query*. Khớp câu trong lời thoại ChunkFormer, kèm tìm theo nghĩa. |
+| Kết hợp nhiều ô | Điền một hoặc nhiều ô rồi Enter. Ba nhánh chạy song song; điểm cuối là tổng có trọng số (Text 100, OCR 50, ASR 50), chỉ tính các ô có nhập. |
+| Nhiều stage | `Alt + A` thêm một stage, `Alt + D` xóa stage cuối. Mỗi stage có bộ ô Text/OCR/ASR riêng và được tìm riêng, dùng để mô tả các khoảnh khắc nối tiếp nhau. |
+| Câu hỏi mẫu | Hàng nút **Thử ngay** (chế độ demo) điền sẵn một câu mẫu cho từng loại tìm kiếm. Danh sách mẫu lấy từ `frontend/demo_config.json`. |
+| Thời gian xử lý | Nút đồng hồ trên thanh kết quả mở bảng thời gian từng bước của lần tìm vừa chạy: mã hóa câu hỏi, Milvus, tìm OCR/ASR, dung hợp, truyền mạng, dựng giao diện, ảnh đầu tiên hiện ra. |
+
+### 2. Xem kết quả
+| Thao tác trên thẻ kết quả | Kết quả |
+|---|---|
+| Bấm vào ảnh (máy tính) | Mở **trình xem ảnh**: keyframe độ phân giải gốc, chữ OCR và lời thoại tại thời điểm đó, nút **Copy** để sao chép chữ. |
+| Nút ▶ khi rê chuột / chạm vào thẻ (điện thoại) | Mở **trình phát video** tua đúng giây của khoảnh khắc. |
+| Chuột phải | Mở **bộ sưu tập frame** của cả video (khung gốc được đánh dấu); bấm một frame để mở video tại đó, phím ↑/↓ để cuộn. |
+
+| Trình xem ảnh | Bộ sưu tập frame |
+|---|---|
+| [![Trình xem ảnh](docs/images/desktop-image-viewer.jpg)](docs/images/desktop-image-viewer.jpg) | [![Bộ sưu tập frame](docs/images/desktop-frame-gallery.jpg)](docs/images/desktop-frame-gallery.jpg) |
+
+### 3. Trình phát video
+- Phát HLS (hls.js), tua ngay đến giây khớp; lần mở đầu tiên đóng gói video thành đoạn 3 giây mất khoảng 1 giây.
+- Nút lùi/tiến, âm lượng, tốc độ x0.25 đến x10; phím `Space` phát/dừng, `←`/`→` tua 1 giây, `Shift + ←/→` tua 10 giây.
+- Dải khung hình lân cận bên dưới; bấm một khung để tua đến đó.
+- Nút **ASR** mở bảng bên phải với hai tab:
+  - **Lời thoại:** toàn bộ lời nói theo thời gian, câu đang phát được tô sáng, bấm câu để tua.
+  - **Mục lục:** chương tự tạo tại những chỗ chữ trên màn hình đổi (slide mới), đặt tên theo chữ đó hoặc theo lời đang nói khi khung không có chữ; mỗi chương có ảnh đại diện và mốc thời gian, bấm để tua.
+- Nút **Cắt clip:** chọn điểm đầu/cuối (nút *Lấy hiện tại*), **Tải về máy** hoặc **Gửi sang điện thoại** bằng mã QR (xem mục *Cắt clip và quét mã QR*).
+
+| Mục lục chương | Cắt clip và gửi sang điện thoại |
+|---|---|
+| [![Mục lục](docs/images/desktop-chapters.jpg)](docs/images/desktop-chapters.jpg) | [![Cắt clip](docs/images/desktop-clip.jpg)](docs/images/desktop-clip.jpg) |
+
+### 4. Quản lý video
+- **Tải lên:** kéo thả MP4/MOV/MKV/WebM, đặt mã video (mặc định theo tên file), chọn ngôn ngữ lời nói (Tiếng Việt / English). Tiến trình hiện theo từng bước: cắt cảnh, MetaCLIP-2 (tìm được bằng hình từ đây), ASR, OCR, lập chỉ mục văn bản.
+- **Tải lên từ điện thoại bằng mã QR:** máy trình diễn hiện mã QR; khách quét, chọn hoặc quay video và gửi. Tiến trình hiện trên cả hai màn hình. Mỗi mã có hạn 30 phút, tối đa 3 video, 500 MB mỗi video, tắt ngay bằng **Tắt mã QR**.
+- **Kho video:** danh sách video đã tự nạp (dung lượng, số frame, trạng thái); xóa từng video hoặc xóa toàn bộ video tự nạp. Chỉ máy chạy server được xóa.
+
+| Mã QR trên máy trình diễn (đã nhận một video) | Trang upload trên điện thoại |
+|---|---|
+| [![QR upload](docs/images/desktop-qr-upload.jpg)](docs/images/desktop-qr-upload.jpg) | [![Upload từ điện thoại](docs/images/phone-upload.jpg)](docs/images/phone-upload.jpg) |
+
+### 5. Giao diện điện thoại (màn hình ≤ 760 px)
+- Form tìm kiếm và danh sách kết quả là hai màn hình riêng. Tìm xong, form thu về nút ở góc trên bên trái; bấm để quay lại.
+- Nút **Tìm kiếm** cố định cuối form; chạm vào thẻ kết quả để mở video đúng giây.
+- Trình phát, lời thoại, mục lục và cắt clip dùng được trên điện thoại.
+
+### 6. Phím tắt và chế độ hiển thị
+| Phím | Tác dụng |
+|---|---|
+| `/` | Đưa con trỏ vào ô tìm kiếm |
+| `Enter` | Tìm kiếm |
+| `Alt + A` / `Alt + D` | Thêm stage / xóa stage cuối |
+| `Space`, `←`, `→`, `Shift + ←/→` | Điều khiển video |
+| `Tab` | Bật/tắt ghi chú nhanh (chế độ đầy đủ) |
+| `Esc` | Đóng cửa sổ đang mở trên cùng, dừng video |
+| `?` | Bảng phím tắt |
+
+- **Chế độ demo** (mặc định) gọn cho khách tham quan; **chế độ đầy đủ** (`?full=1`) mở thêm công cụ thi đấu: ghi chú nhanh, khay frame kéo thả, nhật ký kết nối, đồng bộ với đội.
+
+[![Bảng phím tắt](docs/images/desktop-shortcuts.jpg)](docs/images/desktop-shortcuts.jpg)
+
+### 7. Vận hành
+- `GET /api/health`: trạng thái backend, Milvus (số khung hình), GPU, FFmpeg, ổ đĩa, tìm theo nghĩa. `GET /metrics`: số liệu cho Prometheus.
+- Ảnh thu nhỏ 480 px được tạo một lần và cache lâu dài; HTML/JS/CSS/JSON được nén gzip.
+- Mỗi lần xử lý một video, các video sau chờ trong hàng đợi; xóa video và reset dữ liệu chỉ làm được từ chính server.
+
 ## Kiến trúc
 
 [![Kiến trúc hệ thống SEAPP](docs/images/fig-architecture.png)](docs/images/fig-architecture.png)
@@ -133,7 +204,7 @@ SEAPP_2026_Website/
 │   ├── seapp_extension.js / .css                Upload, tiến trình, trạng thái Milvus
 │   ├── mobile.css                               Giao diện điện thoại (≤ 760 px)
 │   ├── logo.svg                                 Logo SEAPP
-│   └── status.html, mobile_upload.html          Trang kiểm tra hệ thống, trang upload qua QR
+│   └── mobile_upload.html                       Trang upload qua QR
 ├── deploy/server/              Triển khai trên server Linux có GPU + Cloudflare Tunnel
 ├── docs/images, docs/brand     Ảnh chụp giao diện, sơ đồ, logo
 ├── scripts/                    Nạp dữ liệu, tải model, chẩn đoán (seapp_doctor.py)
@@ -177,7 +248,7 @@ Seed không tự xóa dữ liệu cũ. Muốn nạp lại thì reset trước (t
 .\stop_app.ps1            # tắt an toàn: ghi dữ liệu Milvus xuống đĩa rồi dừng container
 ```
 
-Giao diện: `http://localhost:9090`. Trang kiểm tra trước khi trình diễn: `http://localhost:9090/status.html` (Milvus, GPU, FFmpeg, ổ đĩa).
+Giao diện: `http://localhost:9090`. Kiểm tra nhanh trước khi trình diễn: `http://localhost:9090/api/health` (Milvus, GPU, FFmpeg, ổ đĩa).
 
 ## Triển khai trên server Linux
 
@@ -254,7 +325,7 @@ bash deploy/server/run_tunnel.sh
 
 - **Cắt clip:** trong trình phát video, bấm **Cắt clip**, chọn điểm đầu/cuối (mặc định 30 giây quanh thời điểm đang xem, nút *Lấy hiện tại* để đặt nhanh). **Tải về máy** tải file MP4; **Gửi sang điện thoại** hiện mã QR để quét và tải đoạn clip về điện thoại. Clip được mã hóa lại (H.264/AAC) nên bắt đầu đúng giây đã chọn; đoạn 30 giây 720p cắt mất khoảng 4 giây. Link clip là mã ngẫu nhiên, tự xóa sau 1 giờ.
 - Khi truy cập qua tunnel, link QR dùng đúng tên miền công khai của tunnel thay vì IP LAN.
-- **Upload từ điện thoại:** trong *Quản lý Video → Tải lên*, bấm **Tải lên từ điện thoại (quét QR)**. Khách quét mã, chọn hoặc quay video rồi gửi; tiến trình hiện trên cả điện thoại và máy trình diễn. Chỉ máy chạy server mới tạo được mã QR; mỗi mã mặc định có hiệu lực 30 phút, tối đa 3 video, 500 MB mỗi video, và có thể tắt ngay bằng nút **Tắt mã QR**.
+- **Upload từ điện thoại:** trong *Quản lý Video → Tải lên*, bấm **Tải lên từ điện thoại (quét QR)**. Khách quét mã, chọn hoặc quay video rồi gửi; tiến trình hiện trên cả điện thoại và máy trình diễn. Người được phép upload mới tạo được mã QR: luôn là máy chạy server, và mọi người có link khi bật `SEAPP_ALLOW_REMOTE_UPLOAD=1` (bản chạy thử công khai). Mỗi mã mặc định có hiệu lực 30 phút, tối đa 3 video, 500 MB mỗi video, và có thể tắt ngay bằng nút **Tắt mã QR**.
 - Khi chạy trong mạng LAN (không qua tunnel), điện thoại phải **dùng chung mạng Wi-Fi** với máy trình diễn. Nếu điện thoại không mở được link, kiểm tra Windows Firewall đã cho phép Python nhận kết nối ở cổng 9090 (mạng Private).
 
 ## Kiểm thử

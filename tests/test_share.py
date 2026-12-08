@@ -108,9 +108,11 @@ def test_qr_svg_is_inline_svg():
 def test_phone_upload_flow(server_client, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SEAPP_PUBLIC_URL", "http://booth.local:9090")
 
-    # Creating a QR is limited to the booth PC (TestClient is not a loopback address).
+    # Creating a QR follows the upload rule: booth PC only (TestClient is not a loopback
+    # address), or everyone when remote upload is enabled.
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_UPLOAD", raising=False)
     assert server_client.post("/api/phone-upload/session").status_code == 403
-    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_ADMIN", "1")
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_UPLOAD", "1")
     session = server_client.post("/api/phone-upload/session").json()
     assert session["url"] == f"http://booth.local:9090/mobile_upload.html?t={session['token']}"
     token = session["token"]
@@ -140,7 +142,7 @@ def test_phone_upload_flow(server_client, monkeypatch):  # noqa: F811
 
 
 def test_phone_upload_size_limit(server_client, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_ADMIN", "1")
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_UPLOAD", "1")
     server_client.server.phone_uploads.max_bytes = 10
     token = server_client.post("/api/phone-upload/session").json()["token"]
     res = server_client.post(f"/api/phone-upload/{token}", files={"file": ("big.mp4", b"x" * 11, "video/mp4")})
@@ -203,3 +205,15 @@ def test_public_base_url_lan_without_proxy(monkeypatch):
     monkeypatch.delenv("SEAPP_PUBLIC_URL", raising=False)
     monkeypatch.setattr(share, "lan_ip", lambda: "192.168.1.9")
     assert share.public_base_url({"host": "localhost:9090"}, 9090) == "http://192.168.1.9:9090"
+
+
+def test_phone_upload_qr_through_tunnel(server_client, monkeypatch):  # noqa: F811
+    """Public demo: a visitor on the tunnel link can create a QR whose link uses the tunnel host."""
+    monkeypatch.delenv("SEAPP_PUBLIC_URL", raising=False)
+    tunnel = {"host": "demo.trycloudflare.com", "cf-connecting-ip": "203.0.113.7", "x-forwarded-proto": "https"}
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_UPLOAD", raising=False)
+    assert server_client.post("/api/phone-upload/session", headers=tunnel).status_code == 403
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_UPLOAD", "1")
+    session = server_client.post("/api/phone-upload/session", headers=tunnel).json()
+    assert session["url"].startswith("https://demo.trycloudflare.com/mobile_upload.html?t=")
+    assert server_client.delete(f"/api/phone-upload/{session['token']}", headers=tunnel).status_code == 200

@@ -128,9 +128,10 @@ def test_direct_upload_is_limited_to_the_booth_pc(server_client, monkeypatch):
     assert res.status_code == 403 and "QR" in res.json()["detail"]
     assert list(server_client.server.config.videos_dir.iterdir()) == []
 
-    # Phones still upload through a QR token (the session itself is created on the booth PC).
-    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_ADMIN", "1")
+    # Phones still upload through a QR token. The session is created by someone allowed to
+    # upload (simulated here); the phone itself only needs the token.
+    monkeypatch.setenv("SEAPP_ALLOW_REMOTE_UPLOAD", "1")
     token = server_client.post("/api/phone-upload/session").json()["token"]
-    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_ADMIN", raising=False)
+    monkeypatch.delenv("SEAPP_ALLOW_REMOTE_UPLOAD", raising=False)
     phone = server_client.post(f"/api/phone-upload/{token}", files={"file": ("p.mp4", b"video", "video/mp4")})
     assert phone.status_code == 200
